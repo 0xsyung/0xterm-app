@@ -1,0 +1,332 @@
+/**
+ * @file moveEstimate.ts
+ * @description V2 Move fee estimate + swap quote helpers (honest unavailable on failure)
+ * @license Proprietary / All Rights Reserved
+ * © 2026 0xTERM. All rights reserved. Unauthorized copying or distribution is strictly prohibited.
+ */
+import {
+  encodeFunctionData,
+  formatEther,
+  formatUnits,
+  parseAbi,
+  parseUnits,
+  type Address,
+  type Chain,
+  type Hex,
+  type PublicClient
+} from "viem";
+import {
+  COMMON_TOKENS,
+  DEX_REGISTRY,
+  NATIVE_TOKEN_ADDRESS,
+  WRAPPED_NATIVE,
+  uniV2FactoryAbi,
+  uniV2PairAbi
+} from "@/components/terminal/constants";
+
+export type FeeEstimate =
+  | {
+      status: "ok";
+      nativeAmount: string;
+      nativeSymbol: string;
+      usd: number | null;
+      label: string;
+    }
+  | { status: "unavailable"; label: string };
+
+export type SwapQuote =
+  | {
+      status: "ok";
+      amountOut: string;
+      tokenOut: string;
+      minOut: string;
+      amountOutWei: bigint;
+      minOutWei: bigint;
+      label: string;
+    }
+  | { status: "unavailable"; label: string };
+
+const ERC20_TRANSFER_ABI = parseAbi([
+  "function transfer(address to, uint256 amount) returns (bool)"
+]);
+
+type Resolved = {
+  address: Address;
+  symbol: string;
+  decimals: number;
+  isNative: boolean;
+};
+
+function resolveKnownToken(symbol: string, chain: Chain): Resolved | null {
+  const sym = symbol.trim().toUpperCase();
+  if (!sym) return null;
+  if (
+    sym === chain.nativeCurrency.symbol.toUpperCase() ||
+    sym === "ETH" ||
+    (chain.id === 137 && sym === "POL") ||
+    (chain.id === 999 && sym === "HYPE")
+  ) {
+    return {
+      address: NATIVE_TOKEN_ADDRESS as Address,
+      symbol: chain.nativeCurrency.symbol,
+      decimals: chain.nativeCurrency.decimals ?? 18,
+      isNative: true
+    };
+  }
+  const table = COMMON_TOKENS[chain.id];
+  if (!table) return null;
+  const hit = table[sym];
+  if (!hit) return null;
+  return {
+    address: hit.address as Address,
+    symbol: hit.symbol || sym,
+    decimals: hit.decimals,
+    isNative: false
+  };
+}
+
+/** Native send gas estimate × fee data. Never invents a USD figure. */
+export async function estimateSendFee(opts: {
+  client: PublicClient;
+  account: Address;
+  to: Address;
+  valueWei: bigint;
+  nativeSymbol: string;
+  nativePriceUsd?: number | null;
+}): Promise<FeeEstimate> {
+  try {
+    const [gas, fee] = await Promise.all([
+      opts.client.estimateGas({
+        account: opts.account,
+        to: opts.to,
+        value: opts.valueWei
+      }),
+      opts.client.getGasPrice()
+    ]);
+    if (gas <= 0n || fee <= 0n) {
+      return { status: "unavailable", label: "Fee estimate unavailable." };
+    }
+    const wei = gas * fee;
+    const nativeAmount = formatEther(wei);
+    const usd =
+      opts.nativePriceUsd != null && Number.isFinite(opts.nativePriceUsd)
+        ? Number(nativeAmount) * opts.nativePriceUsd
+        : null;
+    const usdPart =
+      usd != null
+        ? " (≈ $" +
+          usd.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+          ")"
+        : "";
+    return {
+      status: "ok",
+      nativeAmount,
+      nativeSymbol: opts.nativeSymbol,
+      usd,
+      label: "Fee ≈ " + nativeAmount + " " + opts.nativeSymbol + usdPart
+    };
+  } catch {
+    return { status: "unavailable", label: "Fee estimate unavailable." };
+  }
+}
+
+/** ERC-20 transfer fee estimate (gas × fee data). */
+export async function estimateErc20TransferFee(opts: {
+  client: PublicClient;
+  account: Address;
+  token: Address;
+  to: Address;
+  amountWei: bigint;
+  nativeSymbol: string;
+  nativePriceUsd?: number | null;
+}): Promise<FeeEstimate> {
+  try {
+    const data = encodeFunctionData({
+      abi: ERC20_TRANSFER_ABI,
+      functionName: "transfer",
+      args: [opts.to, opts.amountWei]
+    });
+    const [gas, fee] = await Promise.all([
+      opts.client.estimateGas({
+        account: opts.account,
+        to: opts.token,
+        data
+      }),
+      opts.client.getGasPrice()
+    ]);
+    if (gas <= 0n || fee <= 0n) {
+      return { status: "unavailable", label: "Fee estimate unavailable." };
+    }
+    const wei = gas * fee;
+    const nativeAmount = formatEther(wei);
+    const usd =
+      opts.nativePriceUsd != null && Number.isFinite(opts.nativePriceUsd)
+        ? Number(nativeAmount) * opts.nativePriceUsd
+        : null;
+    const usdPart =
+      usd != null
+        ? " (≈ $" +
+          usd.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+          ")"
+        : "";
+    return {
+      status: "ok",
+      nativeAmount,
+      nativeSymbol: opts.nativeSymbol,
+      usd,
+      label: "Fee ≈ " + nativeAmount + " " + opts.nativeSymbol + usdPart
+    };
+  } catch {
+    return { status: "unavailable", label: "Fee estimate unavailable." };
+  }
+}
+
+function pickDex(chainId: number) {
+  const list = DEX_REGISTRY[chainId] || [];
+  return list.find((d) => d.type === "V2") || null;
+}
+
+/** Quote existing Uniswap V2/V3 route. Honest unavailable on failure. */
+export async function quoteSwapRoute(opts: {
+  client: PublicClient;
+  chain: Chain;
+  tokenInSymbol: string;
+  tokenOutSymbol: string;
+  amountIn: string;
+  slippagePct: number;
+}): Promise<SwapQuote> {
+  const unavailable = (): SwapQuote => ({
+    status: "unavailable",
+    label: "Quote unavailable."
+  });
+  try {
+    const amountNum = Number(opts.amountIn);
+    if (!Number.isFinite(amountNum) || amountNum <= 0) return unavailable();
+
+    const dex = pickDex(opts.chain.id);
+    if (!dex) return unavailable();
+
+    const fromToken = resolveKnownToken(opts.tokenInSymbol, opts.chain);
+    const toToken = resolveKnownToken(opts.tokenOutSymbol, opts.chain);
+    if (!fromToken || !toToken) return unavailable();
+
+    const amountInWei = parseUnits(opts.amountIn, fromToken.decimals);
+    const wrapped = WRAPPED_NATIVE[opts.chain.id];
+    const addrIn = fromToken.isNative
+      ? ((wrapped as Address) || fromToken.address)
+      : fromToken.address;
+    const addrOut = toToken.isNative
+      ? ((wrapped as Address) || toToken.address)
+      : toToken.address;
+
+    let expectedOutWei = 0n;
+    if (dex.type === "V2") {
+      const pair = (await opts.client.readContract({
+        address: dex.factory as Address,
+        abi: uniV2FactoryAbi,
+        functionName: "getPair",
+        args: [addrIn, addrOut]
+      })) as Address;
+      if (pair && pair.toLowerCase() !== NATIVE_TOKEN_ADDRESS.toLowerCase()) {
+        const [token0, reserves] = await Promise.all([
+          opts.client.readContract({
+            address: pair,
+            abi: uniV2PairAbi,
+            functionName: "token0"
+          }),
+          opts.client.readContract({
+            address: pair,
+            abi: uniV2PairAbi,
+            functionName: "getReserves"
+          })
+        ]);
+        const inIsToken0 =
+          (token0 as string).toLowerCase() === addrIn.toLowerCase();
+        const typed = reserves as readonly [bigint, bigint, number];
+        const reserveIn = inIsToken0 ? typed[0] : typed[1];
+        const reserveOut = inIsToken0 ? typed[1] : typed[0];
+        if (reserveIn > 0n && reserveOut > 0n) {
+          expectedOutWei = (await opts.client.readContract({
+            address: pair,
+            abi: uniV2PairAbi,
+            functionName: "getAmountOut",
+            args: [amountInWei, reserveIn, reserveOut]
+          })) as bigint;
+        }
+      }
+    } else {
+      expectedOutWei = 0n;
+    }
+    if (expectedOutWei <= 0n) return unavailable();
+
+    const slip = Number.isFinite(opts.slippagePct) ? opts.slippagePct : 0.5;
+    const tolerated =
+      (expectedOutWei * BigInt(Math.round(slip * 100))) / 10000n;
+    const minOutWei =
+      expectedOutWei > tolerated ? expectedOutWei - tolerated : 0n;
+    const amountOut = formatUnits(expectedOutWei, toToken.decimals);
+    const minOut = formatUnits(minOutWei, toToken.decimals);
+    const outSym = toToken.symbol || opts.tokenOutSymbol;
+    return {
+      status: "ok",
+      amountOut,
+      tokenOut: outSym,
+      minOut,
+      amountOutWei: expectedOutWei,
+      minOutWei,
+      label: "≈ " + amountOut + " " + outSym
+    };
+  } catch {
+    return unavailable();
+  }
+}
+
+export type SubmitSendArgs = {
+  sendTransactionAsync: (args: {
+    to: Address;
+    value?: bigint;
+    data?: Hex;
+    chainId?: number;
+  }) => Promise<Hex>;
+  account: Address;
+  to: Address;
+  valueWei: bigint;
+  chainId: number;
+  /** When set, encode ERC-20 transfer instead of native value send. */
+  erc20?: { token: Address; amountWei: bigint };
+};
+
+export async function submitSend(args: SubmitSendArgs): Promise<Hex> {
+  if (args.erc20) {
+    const data = encodeFunctionData({
+      abi: ERC20_TRANSFER_ABI,
+      functionName: "transfer",
+      args: [args.to, args.erc20.amountWei]
+    });
+    return args.sendTransactionAsync({
+      to: args.erc20.token,
+      data,
+      chainId: args.chainId
+    });
+  }
+  return args.sendTransactionAsync({
+    to: args.to,
+    value: args.valueWei,
+    chainId: args.chainId
+  });
+}
+
+/** Build explorer tx URL when a hash exists. */
+export function txExplorerUrl(chainId: number, hash: string): string | null {
+  const bases: Record<number, string> = {
+    1: "https://etherscan.io/tx/",
+    42161: "https://arbiscan.io/tx/",
+    8453: "https://basescan.org/tx/",
+    137: "https://polygonscan.com/tx/",
+    10: "https://optimistic.etherscan.io/tx/",
+    999: "https://explorer.hyperliquid.xyz/tx/"
+  };
+  const base = bases[chainId];
+  if (!base || !hash) return null;
+  return base + hash;
+}

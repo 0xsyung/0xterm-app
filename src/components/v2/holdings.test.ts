@@ -60,7 +60,10 @@ describe("mapPortfolioHoldingsToV2", () => {
         qty: "1.5",
         valueUsd: 3000,
         change24h: 1.25,
-        pctOfPortfolio: 100
+        pctOfPortfolio: 100,
+        type: "erc20",
+        address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2",
+        priceUsd: 2000
       }
     ]);
   });

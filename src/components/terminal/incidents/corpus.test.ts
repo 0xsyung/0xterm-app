@@ -15,9 +15,11 @@ import { INCIDENT_PAGE_SIZE, INCIDENT_SECTION_ORDER } from "./types";
 
 describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#291/#296/#301/#303)", () => {
   it("ships b14g first by occurredAt desc; Soft ACK #303 Mercado Bitcoin + Soft ACK #301 ZachXBT EU CEX + Soft ACK #296 + Soft ACK #291 Update + Soft ACK #281/#282/#284 + Soft ACK #279/#277/#275/#272/#270 hold (14 total)", () => {
-    expect(incidents.length).toBe(14);
-    expect(incidents[0]?.id).toBe("b14g-core-hardfork-recovery-2026-11-02");
-    expect(incidents[1]?.id).toBe("mercado-bitcoin-drain-2026-11-02");
+    expect(incidents.length).toBe(17);
+    expect(incidents[0]?.id).toBe("chainflip-btc-eth-vault-exploit-2026-11-21");
+    expect(incidents[3]?.id).toBe("b14g-core-hardfork-recovery-2026-11-02");
+    expect(incidents[1]?.id).toBe("signalplus-teams-api-keys-2026-11-04");
+    expect(incidents[4]?.id).toBe("mercado-bitcoin-drain-2026-11-02");
     expect(getIncidentById("b14g-core-hardfork-recovery-2026-11-02")?.title).toMatch(/b14g|Core/i);
     expect(getIncidentById("mercado-bitcoin-drain-2026-11-02")?.title).toMatch(/Mercado Bitcoin/i);
     expect(getIncidentById("btcpay-server-hot-wallet-sweeps-2026-11-01")?.title).toMatch(/BTCPay/i);
@@ -39,6 +41,9 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
     );
     expect(getIncidentById("binance-hot-wallet-2026-10-30")?.title).toMatch(/Binance/i);
     expect(incidents.map((i) => i.id)).toEqual([
+      "chainflip-btc-eth-vault-exploit-2026-11-21",
+      "signalplus-teams-api-keys-2026-11-04",
+      "gnosis-pay-legacy-card-breach-2026-11-03",
       "b14g-core-hardfork-recovery-2026-11-02",
       "mercado-bitcoin-drain-2026-11-02",
       "btcpay-server-hot-wallet-sweeps-2026-11-01",
@@ -129,7 +134,7 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
     expect(incidents.length).toBeGreaterThan(INCIDENT_PAGE_SIZE);
     expect(pageIncidents(incidents, 0, INCIDENT_PAGE_SIZE)).toHaveLength(INCIDENT_PAGE_SIZE);
     expect(pageIncidents(incidents, 1, INCIDENT_PAGE_SIZE)).toHaveLength(
-      incidents.length - INCIDENT_PAGE_SIZE
+      Math.min(INCIDENT_PAGE_SIZE, Math.max(0, incidents.length - INCIDENT_PAGE_SIZE))
     );
     const padded = [
       ...incidents,
@@ -138,7 +143,7 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
         id: `extra-${i}`
       }))
     ];
-    expect(padded.length).toBe(24);
+    expect(padded.length).toBe(incidents.length + 10);
     expect(pageIncidents(padded, 0, 8)).toHaveLength(8);
     expect(pageIncidents(padded, 1, 8)).toHaveLength(8);
     expect(incidentSourceMap(incidents[0]!).size).toBe(incidents[0]!.sources.length);
@@ -193,7 +198,7 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
     const orgs = binance.sections.find((s) => s.id === "orgs")!;
     expect(orgs.claims.some((c) => /PREDICT/i.test(c.text))).toBe(true);
     // Soft Design A / Eng C: Soft ACK #272 Binance + Soft ACK #270 four backfill Soft-hold
-    expect(incidents.map((i) => i.id).slice(9)).toEqual([
+    expect(incidents.map((i) => i.id).slice(12)).toEqual([
       "binance-hot-wallet-2026-10-30",
       "polymarket-debugbear-rum-2026-10-29",
       "hifi-finance-governance-2026-10-28",
@@ -260,7 +265,7 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
     expect(money.figures!.some((f) => f.confidence === "confirmed")).toBe(true);
     expect(money.figures!.some((f) => f.confidence === "estimate")).toBe(true);
     // Soft Design A / Eng C: prior five Soft PASS deep-dives Soft-hold (after newer appends + Flap)
-    expect(incidents.map((i) => i.id).slice(9)).toEqual([
+    expect(incidents.map((i) => i.id).slice(12)).toEqual([
       "binance-hot-wallet-2026-10-30",
       "polymarket-debugbear-rum-2026-10-29",
       "hifi-finance-governance-2026-10-28",
@@ -318,7 +323,7 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
     const news = vx.sections.find((s) => s.id === "news")!;
     expect(news.claims.some((c) => /Tintin|850|TechFlow|Odaily/i.test(c.text))).toBe(true);
     // Soft Design A / Eng C: prior six Soft PASS deep-dives Soft-hold (after newer appends + VergeX)
-    expect(incidents.map((i) => i.id).slice(7)).toEqual([
+    expect(incidents.map((i) => i.id).slice(10)).toEqual([
       "flap-kintsu-stonkbrokers-dns-frontend-2026-10-31",
       "threshold-tbtc-mint-redeem-pause-cve-2026-98432-2026-10-30",
       "binance-hot-wallet-2026-10-30",
@@ -392,7 +397,7 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
     expect(money.figures!.some((f) => f.confidence === "confirmed")).toBe(true);
     expect(money.figures!.some((f) => f.confidence === "estimate")).toBe(true);
     // Soft Design A / Eng C: prior seven Soft PASS deep-dives Soft-hold (after Soft ACK #281/#282 prepend)
-    expect(incidents.map((i) => i.id).slice(6)).toEqual([
+    expect(incidents.map((i) => i.id).slice(9)).toEqual([
       "vergex-account-drain-2026-10-31",
       "flap-kintsu-stonkbrokers-dns-frontend-2026-10-31",
       "threshold-tbtc-mint-redeem-pause-cve-2026-98432-2026-10-30",
@@ -406,7 +411,7 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
   });
 
   it("Soft ACK #285 Background Soft-backfill: every incident Soft-has protocolType; size Soft-metrics Soft-cite; no Soft-filler N/A", () => {
-    expect(incidents.length).toBe(14);
+    expect(incidents.length).toBe(17);
     for (const inc of incidents) {
       expect(inc.background, inc.id).toBeTruthy();
       expect(inc.background!.protocolType.trim().length, inc.id).toBeGreaterThan(0);
@@ -665,7 +670,7 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
     expect(money.figures!.some((f) => /0 so far/i.test(f.amount))).toBe(true);
     expect(money.figures!.some((f) => f.confidence === "confirmed")).toBe(true);
     expect(money.figures!.some((f) => f.confidence === "estimate")).toBe(true);
-    expect(incidents.map((i) => i.id).slice(1)).toEqual([
+    expect(incidents.map((i) => i.id).slice(4)).toEqual([
       "mercado-bitcoin-drain-2026-11-02",
       "btcpay-server-hot-wallet-sweeps-2026-11-01",
       "solana-mobile-skr-claim-dapp-store-phishing-2026-11-01",
@@ -747,7 +752,7 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
     expect(chainsText).toMatch(/0xADd95cD98E0288ba69785E3151E1db86adF8Dd58/);
     expect(chainsText).toMatch(/0xd010cba790a6ab0048da18f2fbe8e3faf463a16a/);
     expect(incidents.filter((i) => i.id === "zachxbt-eu-cex-theft-2026-11-01")).toHaveLength(1);
-    expect(incidents.map((i) => i.id).indexOf("zachxbt-eu-cex-theft-2026-11-01")).toBe(4);
+    expect(incidents.map((i) => i.id).indexOf("zachxbt-eu-cex-theft-2026-11-01")).toBe(7);
     expect(collectUnsourcedClaimPaths(eu)).toEqual([]);
     expect(collectOpsJargonPaths(eu)).toEqual([]);
   });
@@ -834,9 +839,26 @@ describe("incidents corpus (#268/#270/#272/#275/#277/#279/#281/#282/#284/#285/#2
     expect(incidents.filter((i) => i.id === "mercado-bitcoin-drain-2026-11-02")).toHaveLength(1);
     expect(incidents.filter((i) => i.id === "zachxbt-eu-cex-theft-2026-11-01")).toHaveLength(1);
     expect(mb.id).not.toBe("zachxbt-eu-cex-theft-2026-11-01");
-    expect(incidents.map((i) => i.id).indexOf("mercado-bitcoin-drain-2026-11-02")).toBe(1);
+    expect(incidents.map((i) => i.id).indexOf("mercado-bitcoin-drain-2026-11-02")).toBe(4);
     expect(collectUnsourcedClaimPaths(mb)).toEqual([]);
     expect(collectOpsJargonPaths(mb)).toEqual([]);
+  });
+
+
+  it("appends sourced incidents after 2026-11-02 newest first", () => {
+    expect(incidents[0]!.occurredAt > "2026-11-02").toBe(true);
+    expect(incidents[0]?.id).toBe("chainflip-btc-eth-vault-exploit-2026-11-21");
+    expect(getIncidentById("signalplus-teams-api-keys-2026-11-04")).toBeTruthy();
+    expect(getIncidentById("gnosis-pay-legacy-card-breach-2026-11-03")).toBeTruthy();
+    for (const id of [
+      "chainflip-btc-eth-vault-exploit-2026-11-21",
+      "signalplus-teams-api-keys-2026-11-04",
+      "gnosis-pay-legacy-card-breach-2026-11-03"
+    ]) {
+      const inc = getIncidentById(id)!;
+      expect(inc.sources.length).toBeGreaterThan(0);
+      expect(collectUnsourcedClaimPaths(inc)).toEqual([]);
+    }
   });
 
   it("collectUnsourcedClaimPaths flags empty or unknown source ids", () => {

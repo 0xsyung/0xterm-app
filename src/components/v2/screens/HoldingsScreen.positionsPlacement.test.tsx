@@ -3,8 +3,16 @@
  * @file HoldingsScreen.positionsPlacement.test.tsx
  * @description #320 — Positions sits under 24h, start-aligned hug, never far-right
  */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("wagmi", () => ({
+  useAccount: () => ({ address: "0x1111111111111111111111111111111111111111" })
+}));
+
+vi.mock("../positionsGateway", () => ({
+  loadV2OpenPositions: vi.fn(async () => ({ status: "ok", positions: [] }))
+}));
 import { FINANCE_THEME } from "../theme";
 import { V2Provider } from "../V2Context";
 import HoldingsScreen, { type V2HoldingRow } from "./HoldingsScreen";
@@ -40,10 +48,10 @@ function renderHoldings({
   );
 }
 
-describe("HoldingsScreen Positions placement (#320)", () => {
+describe("HoldingsScreen Positions placement (#320)", async () => {
   afterEach(() => cleanup());
 
-  it("stacks Positions under 24h, start-aligned hug, not end-justified", () => {
+  it("stacks Positions under 24h, start-aligned hug, not end-justified", async () => {
     renderHoldings();
 
     const header = screen.getByTestId("v2-holdings-header");
@@ -88,7 +96,7 @@ describe("HoldingsScreen Positions placement (#320)", () => {
     expect(positions.className).not.toMatch(/ml-auto/);
   });
 
-  it("keeps Positions empty copy and Back; no tab strip", () => {
+  it("keeps Positions empty copy and Back; no tab strip", async () => {
     renderHoldings();
 
     expect(screen.queryByRole("tab")).toBeNull();
@@ -98,15 +106,17 @@ describe("HoldingsScreen Positions placement (#320)", () => {
 
     const view = screen.getByTestId("v2-holdings-positions");
     expect(view).toBeTruthy();
-    expect(screen.getByTestId("v2-positions-empty").textContent).toBe(
-      "No open positions."
-    );
+    await waitFor(() => {
+      expect(screen.getByTestId("v2-positions-empty").textContent).toBe(
+        "No open positions."
+      );
+    });
     expect(within(view).getByRole("button", { name: /Back/ })).toBeTruthy();
     expect(screen.queryByTestId("v2-holdings-positions-link")).toBeNull();
     expect(screen.queryByTestId("v2-holdings-list")).toBeNull();
   });
 
-  it("omits Positions on the disconnected Connect empty state", () => {
+  it("omits Positions on the disconnected Connect empty state", async () => {
     renderHoldings({ isConnected: false, holdings: [] });
 
     const screenRoot = screen.getByTestId("v2-holdings");

@@ -4,8 +4,6 @@
  * @license Proprietary / All Rights Reserved
  * © 2026 0xTERM. All rights reserved. Unauthorized copying or distribution is strictly prohibited.
  */
-import type { Address, Chain, PublicClient } from "viem";
-import type { Config } from "wagmi";
 import type { PortfolioHolding } from "@/components/terminal/widgets/PortfolioWidget";
 import type { V2HoldingRow } from "./screens/HoldingsScreen";
 import { isV2Mainnet } from "./networks";
@@ -17,8 +15,9 @@ export function hasVisibleBalance(balance: string): boolean {
 }
 
 /**
- * Map live `fetchPortfolioHoldings` rows to V2 table rows.
+ * Map live portfolio holdings rows to V2 table rows.
  * Hides zero balances, drops non-V2 (testnet) chains, and never invents qty/USD.
+ * Keeps address/type/priceUsd so PnL snapshot keys match.
  */
 export function mapPortfolioHoldingsToV2(
   rows: readonly PortfolioHolding[]
@@ -38,8 +37,9 @@ export function mapPortfolioHoldingsToV2(
     valueUsd: h.valueUsd,
     change24h: h.change24h,
     pctOfPortfolio:
-      h.valueUsd != null && totalUsd > 0 ? (h.valueUsd / totalUsd) * 100 : null
+      h.valueUsd != null && totalUsd > 0 ? (h.valueUsd / totalUsd) * 100 : null,
+    type: h.type,
+    address: h.address,
+    priceUsd: h.priceUsd
   }));
 }
-
-

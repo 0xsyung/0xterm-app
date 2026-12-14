@@ -14,6 +14,410 @@ import type { Incident } from "./types";
  */
 export const incidents: Incident[] = [
   {
+    id: "chainflip-btc-eth-vault-exploit-2026-11-21",
+    title: "Chainflip — BTC and ETH vault exploit (~$12.6M)",
+    occurredAt: "2026-11-21T12:00:00.000Z",
+    status: "ACTIVE",
+    amountSummary:
+      "133.34425053 BTC + 520.2243399 ETH + 3,249,631.41 USDC + 758,141.33 USDT (~$12.6M at morning-of prices); recovery underway",
+    chains: ["Bitcoin", "Ethereum"],
+    background: {
+      protocolType: "bridge",
+      sizeMetrics: [
+        {
+          label: "Official morning-of loss estimate",
+          value: "~$12.6M (entire vault balance at the time)",
+          asOf: "2026-11-21 morning",
+          confidence: "estimate",
+          sourceIds: ["chainflip-part1"]
+        },
+        {
+          label: "Bitcoin vault taken",
+          value: "133.34425053 BTC",
+          asOf: "2026-11-21",
+          confidence: "confirmed",
+          sourceIds: ["chainflip-part1"]
+        },
+        {
+          label: "Ethereum vault taken",
+          value: "520.2243399 ETH + 3,249,631.41 USDC + 758,141.33 USDT",
+          asOf: "2026-11-21",
+          confidence: "confirmed",
+          sourceIds: ["chainflip-part1"]
+        }
+      ],
+      notes: [
+        {
+          text: "Chainflip Labs disclosed vault drains authorised with signatures the protocol never requested, after key-share theft via a memory-safety flaw in a third-party networking library.",
+          sourceIds: ["chainflip-part1"]
+        }
+      ]
+    },
+    sources: [
+      {
+        id: "chainflip-part1",
+        title: "Chainflip — Incident Report Part 1: Bitcoin and Ethereum Vault Exploit",
+        url: "https://chainflip.io/blog/incident-report-vault-exploit-21-november-2026-part-1"
+      },
+      {
+        id: "chainflip-part2",
+        title: "Chainflip — Incident Report Part 2",
+        url: "https://chainflip.io/blog/incident-report-vault-exploit-21-november-2026-part-2"
+      }
+    ],
+    sections: [
+      {
+        id: "what",
+        title: "What happened / how",
+        claims: [
+          {
+            text: "On 21 November 2026, an attacker stole funds from two Chainflip vaults using valid vault signatures the protocol never requested.",
+            sourceIds: ["chainflip-part1"]
+          },
+          {
+            text: "Official Part 1 amounts: 133.34425053 BTC; 520.2243399 ETH; 3,249,631.41 USDC; 758,141.33 USDT (~$12.6M morning-of).",
+            sourceIds: ["chainflip-part1"]
+          },
+          {
+            text: "Attacker registered a validator account, exploited a third-party networking library memory-safety flaw, extracted key shares, and signed vault outflows.",
+            sourceIds: ["chainflip-part1"]
+          }
+        ]
+      },
+      {
+        id: "timeline",
+        title: "Timeline",
+        claims: [],
+        bullets: [
+          { text: "21 Nov 2026: Bitcoin and Ethereum vault drains.", sourceIds: ["chainflip-part1"] },
+          { text: "23 Nov 2026: Incident Report Part 1 published.", sourceIds: ["chainflip-part1"] },
+          { text: "27 Nov 2026: Parts 2–3 published covering investigation and loss accounting.", sourceIds: ["chainflip-part1", "chainflip-part2"] }
+        ]
+      },
+      {
+        id: "orgs",
+        title: "Organizations",
+        claims: [
+          {
+            text: "Chainflip Labs engaged ZeroShadow and law enforcement; offered a bounty for return of assets.",
+            sourceIds: ["chainflip-part1"]
+          }
+        ]
+      },
+      {
+        id: "news",
+        title: "News / secondary coverage",
+        claims: [
+          {
+            text: "Official Chainflip blog posts are the primary record for amounts and method in this report.",
+            sourceIds: ["chainflip-part1", "chainflip-part2"]
+          }
+        ]
+      },
+      {
+        id: "status",
+        title: "Status",
+        claims: [
+          {
+            text: "ACTIVE — remediation and recovery in progress per Chainflip Labs; not marked RESOLVED here.",
+            sourceIds: ["chainflip-part1"]
+          }
+        ]
+      },
+      {
+        id: "money",
+        title: "Money",
+        claims: [],
+        figures: [
+          { label: "Morning-of USD estimate", amount: "~$12.6M", confidence: "estimate", sourceIds: ["chainflip-part1"] },
+          { label: "BTC taken", amount: "133.34425053 BTC", confidence: "confirmed", sourceIds: ["chainflip-part1"] },
+          { label: "ETH taken", amount: "520.2243399 ETH", confidence: "confirmed", sourceIds: ["chainflip-part1"] },
+          { label: "USDC taken", amount: "3,249,631.41 USDC", confidence: "confirmed", sourceIds: ["chainflip-part1"] },
+          { label: "USDT taken", amount: "758,141.33 USDT", confidence: "confirmed", sourceIds: ["chainflip-part1"] }
+        ]
+      },
+      {
+        id: "chains",
+        title: "Chains / addresses",
+        claims: [
+          {
+            text: "Bitcoin and Ethereum vaults drained; Part 1 publishes transaction ids for the outflows.",
+            sourceIds: ["chainflip-part1"]
+          }
+        ]
+      },
+      {
+        id: "people",
+        title: "People",
+        claims: [
+          {
+            text: "Attacker not publicly named; Chainflip states leftover metadata may aid identification with authorities.",
+            sourceIds: ["chainflip-part1"]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    id: "signalplus-teams-api-keys-2026-11-04",
+    title: "SignalPlus — fake Teams invite breach; exchange API keys revoked (<$82k)",
+    occurredAt: "2026-11-04T06:00:00.000Z",
+    status: "CONTAINED",
+    amountSummary:
+      "Losses under US$82,000; full reimbursement claimed; Binance and Deribit revoked SignalPlus-linked API keys",
+    chains: ["Off-chain / CEX API keys (Binance, Deribit)"],
+    background: {
+      protocolType: "other",
+      sizeMetrics: [
+        {
+          label: "SignalPlus disclosed losses",
+          value: "Under US$82,000",
+          asOf: "2026-11-05 SignalPlus IR",
+          confidence: "estimate",
+          sourceIds: ["pwn-signalplus", "panews-signalplus"]
+        }
+      ],
+      notes: [
+        {
+          text: "SignalPlus is a crypto options/derivatives trading terminal. This report covers a social-engineering intrusion that led to exchange API-key exposure, not an on-chain smart-contract exploit.",
+          sourceIds: ["pwn-signalplus"]
+        }
+      ]
+    },
+    sources: [
+      {
+        id: "pwn-signalplus",
+        title: "pwn.watch — SignalPlus breached via fake Teams invite; Binance and Deribit revoke linked API keys",
+        url: "https://pwn.watch/i/signalplus-telegram-teams-social-engineering-api-keys-nov-2026"
+      },
+      {
+        id: "panews-signalplus",
+        title: "PANews — SignalPlus: full compensation paid to 23 affected users, totaling $81,897",
+        url: "https://www.panews.io/articles/01a1b926-553f-7707-8cbb-de9d959a450f"
+      }
+    ],
+    sections: [
+      {
+        id: "what",
+        title: "What happened / how",
+        claims: [
+          {
+            text: "On 4 Nov 2026, attackers compromised a SignalPlus engineer via a fake Microsoft Teams invitation sent from a third-party vendor contact's hijacked Telegram account, then pivoted into SignalPlus's internal network.",
+            sourceIds: ["pwn-signalplus"]
+          },
+          {
+            text: "SignalPlus disclosed losses under US$82,000, said it would reimburse affected users in full, and paused terminal services. It acknowledged IP whitelisting was not mandatory for exchange API access.",
+            sourceIds: ["pwn-signalplus", "panews-signalplus"]
+          },
+          {
+            text: "Binance and Deribit revoked API keys linked to SignalPlus as a precaution; both said their own systems were unaffected.",
+            sourceIds: ["pwn-signalplus"]
+          }
+        ]
+      },
+      {
+        id: "timeline",
+        title: "Timeline",
+        claims: [],
+        bullets: [
+          { text: "4 Nov 2026: intrusion via fake Teams invite; contained same day.", sourceIds: ["pwn-signalplus"] },
+          { text: "5 Nov 2026: Binance/Deribit revoke SignalPlus-linked keys; SignalPlus publishes IR.", sourceIds: ["pwn-signalplus"] }
+        ]
+      },
+      {
+        id: "orgs",
+        title: "Organizations",
+        claims: [
+          {
+            text: "SignalPlus, Binance, and Deribit issued precautionary API-key revocations; exchanges stated their systems were unaffected.",
+            sourceIds: ["pwn-signalplus"]
+          }
+        ]
+      },
+      {
+        id: "news",
+        title: "News / secondary coverage",
+        claims: [
+          {
+            text: "pwn.watch summarizes the IR timeline; PANews reports $81,897 compensation to 23 users.",
+            sourceIds: ["pwn-signalplus", "panews-signalplus"]
+          }
+        ]
+      },
+      {
+        id: "status",
+        title: "Status",
+        claims: [
+          {
+            text: "CONTAINED — intrusion contained 4 Nov; partner keys revoked; services paused pending restore; reimbursement claimed.",
+            sourceIds: ["pwn-signalplus", "panews-signalplus"]
+          }
+        ]
+      },
+      {
+        id: "money",
+        title: "Money",
+        claims: [],
+        figures: [
+          { label: "Disclosed losses", amount: "Under US$82,000", confidence: "estimate", sourceIds: ["pwn-signalplus"] },
+          { label: "Reported compensation total", amount: "$81,897 (23 users)", confidence: "confirmed", sourceIds: ["panews-signalplus"] }
+        ]
+      },
+      {
+        id: "chains",
+        title: "Chains / addresses",
+        claims: [
+          {
+            text: "Impact centered on exchange API keys (Binance, Deribit), not a published L1 vault drain.",
+            sourceIds: ["pwn-signalplus"]
+          }
+        ]
+      },
+      {
+        id: "people",
+        title: "People",
+        claims: [
+          {
+            text: "Named attacker identity not published; initial vector was a vendor Telegram compromise plus fake Teams invite to an engineer.",
+            sourceIds: ["pwn-signalplus"]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    id: "gnosis-pay-legacy-card-breach-2026-11-03",
+    title: "Gnosis Pay — legacy B2C card system data breach (funds not moved)",
+    occurredAt: "2026-11-03T12:00:00.000Z",
+    status: "CONTAINED",
+    amountSummary:
+      "Customer card and personal data exposed; customer funds not moved; affected cards blocked",
+    chains: ["Off-chain card processor (Gnosis Pay B2C legacy)"],
+    background: {
+      protocolType: "other",
+      sizeMetrics: [
+        {
+          label: "Funds moved from customer accounts",
+          value: "None (official)",
+          asOf: "2026-11-06 Gnosis Pay notice",
+          confidence: "confirmed",
+          sourceIds: ["gnosis-help", "pwn-gnosis"]
+        }
+      ],
+      notes: [
+        {
+          text: "Incident limited to the legacy system powering Gnosis Pay-branded (B2C) cards; enterprise white-label platform stated unaffected.",
+          sourceIds: ["gnosis-help", "pwn-gnosis"]
+        }
+      ]
+    },
+    sources: [
+      {
+        id: "gnosis-help",
+        title: "Gnosis Pay help — Data breach on the system powering Gnosis Pay-branded cards (November 2026)",
+        url: "https://help.gnosispay.com/articles/1157380437-data-breach-november-2026"
+      },
+      {
+        id: "pwn-gnosis",
+        title: "pwn.watch — Gnosis Pay breach exposed card numbers, home addresses and linked crypto wallets",
+        url: "https://pwn.watch/i/gnosis-pay-legacy-card-system-breach-nov-2026"
+      }
+    ],
+    sections: [
+      {
+        id: "what",
+        title: "What happened / how",
+        claims: [
+          {
+            text: "On 3 November 2026, Gnosis Pay security monitoring detected unauthorised access to the legacy system powering Gnosis Pay-branded (B2C) cards; containment began within two hours.",
+            sourceIds: ["gnosis-help", "pwn-gnosis"]
+          },
+          {
+            text: "Official notice: some customer information was exposed; no funds were moved from any customer's account; enterprise white-label platform was not affected.",
+            sourceIds: ["gnosis-help"]
+          },
+          {
+            text: "Customer notices and reporting describe exposed fields that could include full card numbers, expiry, CVV, names, home addresses, and linked crypto wallet addresses (exact fields varied).",
+            sourceIds: ["pwn-gnosis"]
+          }
+        ]
+      },
+      {
+        id: "timeline",
+        title: "Timeline",
+        claims: [],
+        bullets: [
+          { text: "3 Nov 2026: unauthorised access detected; containment within ~2 hours; cards blocked.", sourceIds: ["gnosis-help", "pwn-gnosis"] },
+          { text: "6 Nov 2026: public breach notice; affected customers emailed; 3D Secure made mandatory until B2C retirement 20 Dec 2026.", sourceIds: ["gnosis-help", "pwn-gnosis"] }
+        ]
+      },
+      {
+        id: "orgs",
+        title: "Organizations",
+        claims: [
+          {
+            text: "Gnosis Pay (legacy B2C); enterprise partner programmes stated outside the breach.",
+            sourceIds: ["gnosis-help"]
+          }
+        ]
+      },
+      {
+        id: "news",
+        title: "News / secondary coverage",
+        claims: [
+          {
+            text: "pwn.watch aggregates the disclosure and secondary press describing exposed card and wallet-linked personal data.",
+            sourceIds: ["pwn-gnosis"]
+          }
+        ]
+      },
+      {
+        id: "status",
+        title: "Status",
+        claims: [
+          {
+            text: "CONTAINED — access contained; credentials replaced; vulnerability fixed; affected cards blocked; 3D Secure mandatory until B2C retirement 20 Dec 2026.",
+            sourceIds: ["gnosis-help", "pwn-gnosis"]
+          }
+        ]
+      },
+      {
+        id: "money",
+        title: "Money",
+        claims: [],
+        figures: [
+          {
+            label: "Customer funds moved",
+            amount: "None (official)",
+            confidence: "confirmed",
+            sourceIds: ["gnosis-help"]
+          }
+        ]
+      },
+      {
+        id: "chains",
+        title: "Chains / addresses",
+        claims: [
+          {
+            text: "Off-chain legacy card system; linked crypto wallet addresses were among data types that could be exposed per customer notices.",
+            sourceIds: ["gnosis-help", "pwn-gnosis"]
+          }
+        ]
+      },
+      {
+        id: "people",
+        title: "People",
+        claims: [
+          {
+            text: "Attacker identity not published in the official notice.",
+            sourceIds: ["gnosis-help"]
+          }
+        ]
+      }
+    ]
+  },
+
+  {
     id: "b14g-core-hardfork-recovery-2026-11-02",
     title: "b14g / Core — staking drain + hard-fork recovery (~70% clawed)",
     occurredAt: "2026-11-02T07:23:40.000Z",

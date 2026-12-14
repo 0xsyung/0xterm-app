@@ -11,6 +11,10 @@ import type { ThemeConfig } from "@/components/terminal/types";
 import { BTN_TOUCH, btnClass } from "@/components/terminal/ui/buttonClasses";
 import { V2_PNL_PERIODS, type V2PnlPeriod } from "../nav";
 import { useV2 } from "../V2Context";
+import {
+  filterHistoryByPeriod,
+  isPnlGloballyEmpty
+} from "../pnlDerive";
 
 export type V2PnlSummary = {
   unrealizedUsd: number | null;
@@ -24,6 +28,8 @@ export type V2CostBasisRow = {
   avgCostUsd: number | null;
   markUsd: number | null;
   unrealizedUsd: number | null;
+  /** True when avg cost came from a recorded snapshot. */
+  basisFromSnapshot?: boolean;
 };
 
 export type V2PnlHistoryRow = {
@@ -39,11 +45,11 @@ export type V2PnlHistoryRow = {
 function formatUsd(n: number | null): string {
   if (n == null || Number.isNaN(n)) return "—";
   const sign = n > 0 ? "+" : "";
-  return `${sign}${n.toLocaleString(undefined, {
+  return sign + n.toLocaleString(undefined, {
     style: "currency",
     currency: "USD",
     maximumFractionDigits: 2
-  })}`;
+  });
 }
 
 export default function PnlScreen({
@@ -52,6 +58,8 @@ export default function PnlScreen({
   summary,
   costBasis,
   history,
+  holdingsCount = 0,
+  hasSnapshot = false,
   onConnect
 }: {
   theme: ThemeConfig;
@@ -59,24 +67,35 @@ export default function PnlScreen({
   summary: V2PnlSummary;
   costBasis: V2CostBasisRow[];
   history: V2PnlHistoryRow[];
+  holdingsCount?: number;
+  hasSnapshot?: boolean;
   onConnect: () => void;
 }) {
   const { setNav } = useV2();
   const [period, setPeriod] = useState<V2PnlPeriod>("All");
   const [view, setView] = useState<"summary" | "basis" | "history">("summary");
 
+  const filteredHistory = useMemo(
+    () => filterHistoryByPeriod(history, period),
+    [history, period]
+  );
+
   const empty = useMemo(
     () =>
-      summary.totalUsd == null &&
-      costBasis.length === 0 &&
-      history.length === 0,
-    [summary, costBasis, history]
+      isPnlGloballyEmpty(
+        holdingsCount,
+        hasSnapshot
+          ? { label: "", timestamp: 0, holdings: { _: { price: null, balance: "0" } } }
+          : null,
+        history.length
+      ),
+    [holdingsCount, hasSnapshot, history.length]
   );
 
   if (!isConnected) {
     return (
-      <section data-testid="v2-pnl" className={`flex flex-col gap-4 p-4 ${theme.text}`}>
-        <h1 className={`text-lg font-bold ${theme.primary}`}>PnL</h1>
+      <section data-testid="v2-pnl" className={"flex flex-col gap-4 p-4 " + theme.text}>
+        <h1 className={"text-lg font-bold " + theme.primary}>PnL</h1>
         <p className={theme.muted}>
           Connect to track cost basis, realized and unrealized PnL in USD.
         </p>
@@ -94,9 +113,9 @@ export default function PnlScreen({
   }
 
   return (
-    <section data-testid="v2-pnl" className={`flex flex-col gap-3 p-4 ${theme.text}`}>
+    <section data-testid="v2-pnl" className={"flex flex-col gap-3 p-4 " + theme.text}>
       <div className="flex items-center justify-between gap-2">
-        <h1 className={`text-lg font-bold ${theme.primary}`}>PnL</h1>
+        <h1 className={"text-lg font-bold " + theme.primary}>PnL</h1>
         <button
           type="button"
           className={btnClass({ theme, variant: "ghost", size: "md" })}
@@ -116,11 +135,16 @@ export default function PnlScreen({
               type="button"
               aria-pressed={active}
               onClick={() => setPeriod(p)}
-              className={`shrink-0 min-h-[44px] px-3 text-[10px] uppercase tracking-widest border ${theme.rounded} ${BTN_TOUCH} ${
-                active
+              className={
+                "shrink-0 min-h-[44px] px-3 text-[10px] uppercase tracking-widest border " +
+                theme.rounded +
+                " " +
+                BTN_TOUCH +
+                " " +
+                (active
                   ? "font-bold border-transparent"
-                  : `${theme.border} ${theme.muted}`
-              }`}
+                  : theme.border + " " + theme.muted)
+              }
               style={
                 active
                   ? { background: theme.phosphor, color: "#000" }
@@ -146,7 +170,7 @@ export default function PnlScreen({
             type="button"
             role="tab"
             aria-selected={view === id}
-            data-testid={`v2-pnl-view-${id}`}
+            data-testid={"v2-pnl-view-" + id}
             onClick={() => setView(id)}
             className={btnClass({
               theme,
@@ -170,7 +194,7 @@ export default function PnlScreen({
         </p>
       ) : view === "summary" ? (
         <div
-          className={`grid grid-cols-1 sm:grid-cols-3 gap-2`}
+          className="grid grid-cols-1 sm:grid-cols-3 gap-2"
           data-testid="v2-pnl-summary"
         >
           {(
@@ -182,15 +206,16 @@ export default function PnlScreen({
           ).map(([label, value]) => (
             <div
               key={label}
-              className={`border ${theme.border} ${theme.cardBg} ${theme.rounded} p-3`}
+              className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-3"}
             >
-              <div className={`text-[10px] uppercase tracking-widest ${theme.muted}`}>
+              <div className={"text-[10px] uppercase tracking-widest " + theme.muted}>
                 {label}
               </div>
               <div
-                className={`text-lg font-bold tabular-nums ${
-                  value != null && value < 0 ? theme.warn : theme.primary
-                }`}
+                className={
+                  "text-lg font-bold tabular-nums " +
+                  (value != null && value < 0 ? theme.warn : theme.primary)
+                }
               >
                 {formatUsd(value)}
               </div>
@@ -205,32 +230,34 @@ export default function PnlScreen({
             costBasis.map((row) => (
               <li
                 key={row.symbol}
-                className={`border ${theme.border} ${theme.cardBg} ${theme.rounded} p-3 min-h-[44px]`}
+                className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-3 min-h-[44px]"}
               >
                 <div className="flex justify-between gap-2">
-                  <span className={`font-bold ${theme.primary}`}>{row.symbol}</span>
+                  <span className={"font-bold " + theme.primary}>{row.symbol}</span>
                   <span className="tabular-nums">{formatUsd(row.unrealizedUsd)}</span>
                 </div>
-                <div className={`text-[11px] ${theme.muted}`}>
+                <div className={"text-[11px] " + theme.muted}>
                   qty {row.qty} · avg {formatUsd(row.avgCostUsd)} · mark{" "}
                   {formatUsd(row.markUsd)}
                 </div>
-                <div className={`text-[10px] mt-1 ${theme.muted}`}>
-                  Basis from on-platform fills and recorded snapshots.
-                </div>
+                {row.basisFromSnapshot ? (
+                  <div className={"text-[10px] mt-1 " + theme.muted}>
+                    Basis from on-platform fills and recorded snapshots.
+                  </div>
+                ) : null}
               </li>
             ))
           )}
         </ul>
       ) : (
         <ul className="flex flex-col gap-1" data-testid="v2-pnl-history">
-          {history.length === 0 ? (
+          {filteredHistory.length === 0 ? (
             <p className={theme.muted}>No ledger rows yet.</p>
           ) : (
-            history.map((row) => (
+            filteredHistory.map((row) => (
               <li
                 key={row.id}
-                className={`border ${theme.border} ${theme.cardBg} ${theme.rounded} p-3`}
+                className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-3"}
               >
                 <div className="flex justify-between gap-2 text-sm">
                   <span className="font-bold">
@@ -238,7 +265,7 @@ export default function PnlScreen({
                   </span>
                   <span className="tabular-nums">{formatUsd(row.usd)}</span>
                 </div>
-                <div className={`text-[11px] ${theme.muted}`}>
+                <div className={"text-[11px] " + theme.muted}>
                   {row.time} · {row.qty}
                   {row.txUrl ? (
                     <>
