@@ -28,6 +28,7 @@ import {
   COMMON_TOKENS
 } from "@/components/terminal/constants";
 import {
+  ensureRouterAllowance,
   estimateErc20TransferFee,
   estimateSendFee,
   quoteSwapRoute,
@@ -272,6 +273,21 @@ export default function MoveScreen({
                 ? wrapped
                 : (toTok.address as Address)
             ];
+        if (!fromNative) {
+          if (!fromTok) throw new Error("Quote unavailable.");
+          if (!client) throw new Error("Network client unavailable.");
+          // ERC-20 input: approve the V2 router through the wallet when the
+          // allowance is short, and wait for the approval before swapping.
+          await ensureRouterAllowance({
+            client,
+            sendTransactionAsync: (args) => sendTransactionAsync(args),
+            token: fromTok.address as Address,
+            owner: walletAddress,
+            spender: v2.router as Address,
+            amountWei: amountInWei,
+            chainId
+          });
+        }
         let data: Hex;
         let value: bigint | undefined;
         let to: Address = v2.router as Address;
@@ -319,6 +335,7 @@ export default function MoveScreen({
     asset,
     chain,
     chainId,
+    client,
     confirmDisabled,
     quote,
     recipient,

@@ -251,6 +251,19 @@ describe("NewsScreen editorial reader (#323)", () => {
     fireEvent.change(screen.getByTestId("v2-news-search"), {
       target: { value: "nope" }
     });
-    expect(screen.getByTestId("v2-news-empty").textContent).toBe("No matching news.");
+    // Empty archive stays "No news accumulated yet." while searching.
+    expect(screen.getByTestId("v2-news-empty").textContent).toBe(
+      "No news accumulated yet."
+    );
+  });
+
+  it("shows No matching news when the archive has rows but search yields none", async () => {
+    await renderNews();
+    fireEvent.change(screen.getByTestId("v2-news-search"), {
+      target: { value: "zzz-no-such-headline" }
+    });
+    expect(screen.getByTestId("v2-news-empty").textContent).toBe(
+      "No matching news."
+    );
   });
 });

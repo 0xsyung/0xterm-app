@@ -66,7 +66,9 @@ export function newsEmptyCopy(opts: {
   archiveCount: number;
   searching: boolean;
 }): string {
-  if (opts.archiveCount === 0 && !opts.searching) {
+  // "No news accumulated yet." only when the local archive is empty,
+  // whether or not the user is searching or filtering by category.
+  if (opts.archiveCount === 0) {
     return "No news accumulated yet.";
   }
   return "No matching news.";

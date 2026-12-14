@@ -316,6 +316,69 @@ export async function submitSend(args: SubmitSendArgs): Promise<Hex> {
   });
 }
 
+const ERC20_ALLOWANCE_ABI = parseAbi([
+  "function allowance(address owner, address spender) view returns (uint256)",
+  "function approve(address spender, uint256 amount) returns (bool)"
+]);
+
+export type EnsureAllowanceArgs = {
+  client: Pick<PublicClient, "readContract" | "waitForTransactionReceipt">;
+  sendTransactionAsync: SubmitSendArgs["sendTransactionAsync"];
+  token: Address;
+  owner: Address;
+  spender: Address;
+  amountWei: bigint;
+  chainId: number;
+};
+
+/**
+ * Token-in swap guard, mirroring the terminal SwapWidget: read the ERC-20
+ * allowance for the V2 router and, when it is short, approve the router through
+ * the connected wallet and wait for the approval receipt before the swap.
+ * A non-zero but short allowance is reset to 0 first (USDT-style tokens reject
+ * changing a non-zero allowance directly). Throws on rejection, failure, or a
+ * reverted approval so the caller never swaps on a short allowance.
+ * Returns the approval hash when an approval was sent, otherwise null.
+ */
+export async function ensureRouterAllowance(
+  args: EnsureAllowanceArgs
+): Promise<Hex | null> {
+  const allowance = (await args.client.readContract({
+    address: args.token,
+    abi: ERC20_ALLOWANCE_ABI,
+    functionName: "allowance",
+    args: [args.owner, args.spender]
+  })) as bigint;
+  if (allowance >= args.amountWei) return null;
+
+  const approve = (amount: bigint) =>
+    args.sendTransactionAsync({
+      to: args.token,
+      data: encodeFunctionData({
+        abi: ERC20_ALLOWANCE_ABI,
+        functionName: "approve",
+        args: [args.spender, amount]
+      }),
+      chainId: args.chainId
+    });
+
+  if (allowance > 0n) {
+    const resetHash = await approve(0n);
+    const resetReceipt = await args.client.waitForTransactionReceipt({
+      hash: resetHash
+    });
+    if (resetReceipt.status === "reverted") {
+      throw new Error("Approval reset transaction reverted.");
+    }
+  }
+  const hash = await approve(args.amountWei);
+  const receipt = await args.client.waitForTransactionReceipt({ hash });
+  if (receipt.status === "reverted") {
+    throw new Error("Approval transaction reverted.");
+  }
+  return hash;
+}
+
 /** Build explorer tx URL when a hash exists. */
 export function txExplorerUrl(chainId: number, hash: string): string | null {
   const bases: Record<number, string> = {

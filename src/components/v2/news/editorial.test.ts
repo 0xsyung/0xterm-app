@@ -62,8 +62,9 @@ describe("news editorial helpers", () => {
     expect(newsEmptyCopy({ archiveCount: 0, searching: false })).toBe(
       "No news accumulated yet."
     );
+    // Empty archive stays "No news accumulated yet." even while searching.
     expect(newsEmptyCopy({ archiveCount: 0, searching: true })).toBe(
-      "No matching news."
+      "No news accumulated yet."
     );
     expect(newsEmptyCopy({ archiveCount: 5, searching: false })).toBe(
       "No matching news."

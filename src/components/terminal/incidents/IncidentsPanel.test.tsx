@@ -21,7 +21,7 @@ function makeExtra(n: number): Incident[] {
 }
 
 describe("IncidentsPanel (#268/#270/#275/#277/#279/#281/#282/#284/#283/#285/#291/#296/#301/#303)", () => {
-  it("renders Soft Design A′ list: page-1 rows, chainflip first, pagination shown (17 > page size 8; Mercado Bitcoin ACTIVE)", () => {
+  it("renders Design A′ list: page-1 rows, chainflip first, pagination shown (17 > page size 8; Mercado Bitcoin ACTIVE)", () => {
     const onClose = vi.fn();
     render(<IncidentsPanel theme={theme} onClose={onClose} />);
     expect(screen.getByTestId("incidents-panel")).toBeTruthy();
