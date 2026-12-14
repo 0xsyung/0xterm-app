@@ -187,7 +187,8 @@ describe("quoteSwapRoute valued path", () => {
     expect(q.status).toBe("ok");
     if (q.status === "ok") {
       expect(q.tokenOut).toMatch(/USDC/i);
-      expect(q.amountOutWei).toBe(1_000_000n);
+      // Computed from reserves with the V2 0.3% fee (pair has no getAmountOut).
+      expect(q.amountOutWei).toBe(996_999n);
       expect(q.minOutWei).toBeLessThan(q.amountOutWei);
     }
   });

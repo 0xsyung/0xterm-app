@@ -181,6 +181,22 @@ export async function estimateErc20TransferFee(opts: {
   }
 }
 
+/**
+ * Uniswap V2 amount out from reserves: amountIn * 997 * reserveOut /
+ * (reserveIn * 1000 + amountIn * 997). Returns 0 for non-positive inputs.
+ */
+export function v2AmountOut(
+  amountIn: bigint,
+  reserveIn: bigint,
+  reserveOut: bigint
+): bigint {
+  if (amountIn <= 0n || reserveIn <= 0n || reserveOut <= 0n) return 0n;
+  const amountInWithFee = amountIn * 997n;
+  return (
+    (amountInWithFee * reserveOut) / (reserveIn * 1000n + amountInWithFee)
+  );
+}
+
 function pickDex(chainId: number) {
   const list = DEX_REGISTRY[chainId] || [];
   return list.find((d) => d.type === "V2") || null;
@@ -246,12 +262,9 @@ export async function quoteSwapRoute(opts: {
         const reserveIn = inIsToken0 ? typed[0] : typed[1];
         const reserveOut = inIsToken0 ? typed[1] : typed[0];
         if (reserveIn > 0n && reserveOut > 0n) {
-          expectedOutWei = (await opts.client.readContract({
-            address: pair,
-            abi: uniV2PairAbi,
-            functionName: "getAmountOut",
-            args: [amountInWei, reserveIn, reserveOut]
-          })) as bigint;
+          // Uniswap V2 pairs have no getAmountOut; compute it from reserves
+          // with the V2 formula (0.3% fee), as the router library does.
+          expectedOutWei = v2AmountOut(amountInWei, reserveIn, reserveOut);
         }
       }
     } else {
