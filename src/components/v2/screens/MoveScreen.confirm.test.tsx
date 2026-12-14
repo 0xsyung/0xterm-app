@@ -60,6 +60,11 @@ const client = {
   }))
 };
 
+const price = { value: null as number | null };
+vi.mock("@/components/terminal/pricing", () => ({
+  getNativePriceUsd: vi.fn(async () => price.value)
+}));
+
 vi.mock("wagmi", () => ({
   useAccount: () => ({
     address: "0x18aE8E344728339b70258d13B73D28B95061cEcA" as Hex
@@ -132,6 +137,7 @@ describe("MoveScreen Confirm", () => {
     state.noPair = false;
     state.send = vi.fn(async () => "0xswap" as Hex);
     client.estimateGas.mockImplementation(async () => 21000n);
+    price.value = null;
   });
 
   it("disconnected shows Connect and calls onConnect", () => {
@@ -249,7 +255,7 @@ describe("MoveScreen Confirm", () => {
     expect(screen.queryByTestId("v2-move-tx-success")).toBeNull();
   });
 
-  it("Send failure with a non-Error shows Transaction failed", async () => {
+  it("Send failure with a short non-Error string shows that short text", async () => {
     state.send = vi.fn(async () => {
       throw "boom";
     });
@@ -259,9 +265,7 @@ describe("MoveScreen Confirm", () => {
     fireEvent.click(screen.getByTestId("v2-move-review"));
     fireEvent.click(screen.getByTestId("v2-move-confirm-cta"));
     await waitFor(() => {
-      expect(screen.getByTestId("v2-move-tx-error").textContent).toBe(
-        "Transaction failed."
-      );
+      expect(screen.getByTestId("v2-move-tx-error").textContent).toBe("boom");
     });
   });
 
@@ -411,7 +415,7 @@ describe("MoveScreen Confirm", () => {
     fireEvent.click(cta);
     await waitFor(() => {
       expect(screen.getByTestId("v2-move-tx-error").textContent).toBe(
-        "execution reverted"
+        "Transaction reverted."
       );
     });
     expect(screen.queryByTestId("v2-move-tx-success")).toBeNull();
@@ -423,5 +427,93 @@ describe("MoveScreen Confirm", () => {
     expect(
       (screen.getByTestId("v2-move-chain") as HTMLSelectElement).value
     ).toBe("42161");
+  });
+
+  it("provider failure dump shows a short wrapped error without RPC URL or request body", async () => {
+    const dump = [
+      "An unknown RPC error occurred.",
+      "",
+      "URL: https://eth-mainnet.example-rpc.io/v2/abc123",
+      "Request body: " +
+        JSON.stringify({
+          method: "eth_sendTransaction",
+          params: [
+            {
+              from: "0x18aE8E344728339b70258d13B73D28B95061cEcA",
+              to: "0x2222222222222222222222222222222222222222",
+              value: "0xde0b6b3a7640000"
+            }
+          ]
+        })
+    ].join("\n");
+    state.send = vi.fn(async () => {
+      throw Object.assign(new Error(dump), {
+        shortMessage: "An unknown RPC error occurred."
+      });
+    });
+    renderMove("send");
+    change("v2-move-amount", "1");
+    change("v2-move-recipient", "0x2222222222222222222222222222222222222222");
+    fireEvent.click(screen.getByTestId("v2-move-review"));
+    fireEvent.click(screen.getByTestId("v2-move-confirm-cta"));
+    const err = await screen.findByTestId("v2-move-tx-error");
+    expect(err.textContent).toBe("An unknown RPC error occurred.");
+    expect(err.textContent).not.toMatch(/https?:\/\//);
+    expect(err.textContent).not.toMatch(/eth_sendTransaction|Request body/);
+    expect(err.className).toMatch(/break-words/);
+    expect(err.className).toMatch(/overflow-wrap:anywhere/);
+    const panel = screen.getByTestId("v2-move-confirm");
+    expect(panel.className).toMatch(/\bw-full\b/);
+    expect(panel.className).toMatch(/max-w-full/);
+    expect(screen.queryByTestId("v2-move-tx-success")).toBeNull();
+  });
+
+  it("long single-line provider message without shortMessage falls back to Transaction failed", async () => {
+    state.send = vi.fn(async () => {
+      throw new Error(
+        "HTTP request failed at https://rpc.example/" + "x".repeat(200)
+      );
+    });
+    renderMove("send");
+    change("v2-move-amount", "1");
+    change("v2-move-recipient", "0x2222222222222222222222222222222222222222");
+    fireEvent.click(screen.getByTestId("v2-move-review"));
+    fireEvent.click(screen.getByTestId("v2-move-confirm-cta"));
+    const err = await screen.findByTestId("v2-move-tx-error");
+    expect(err.textContent).toBe("Transaction failed.");
+  });
+
+  it("native Send fee shows USD when the native asset is priced", async () => {
+    price.value = 3000;
+    renderMove("send");
+    change("v2-move-amount", "0.5");
+    change("v2-move-recipient", "0x2222222222222222222222222222222222222222");
+    await waitFor(() => {
+      expect(screen.getByTestId("v2-move-fee").textContent).toMatch(
+        /Fee ≈ 0\.000021 ETH \(≈ \$0\.06\)/
+      );
+    });
+  });
+
+  it("native Send fee omits USD when the native asset is not priced", async () => {
+    renderMove("send");
+    change("v2-move-amount", "0.5");
+    change("v2-move-recipient", "0x2222222222222222222222222222222222222222");
+    await waitFor(() => {
+      expect(screen.getByTestId("v2-move-fee").textContent).toBe(
+        "Fee ≈ 0.000021 ETH"
+      );
+    });
+  });
+
+  it("Swap fee shows USD when the native asset is priced", async () => {
+    price.value = 3000;
+    renderMove("swap");
+    change("v2-move-amount", "1");
+    await waitFor(() => {
+      expect(screen.getByTestId("v2-move-fee").textContent).toMatch(
+        /Fee ≈ 0\.00025 ETH \(≈ \$0\.75\)/
+      );
+    });
   });
 });

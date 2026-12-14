@@ -379,6 +379,126 @@ export async function ensureRouterAllowance(
   return hash;
 }
 
+/**
+ * Live native-asset USD price for the chain (DexScreener via the terminal
+ * pricing helper). Returns null when the price is unknown so callers keep USD
+ * off the fee line instead of inventing a figure.
+ */
+export async function loadNativePriceUsd(
+  chain: Chain,
+  loader?: (chain: Chain) => Promise<number | null>
+): Promise<number | null> {
+  try {
+    const load =
+      loader ??
+      (await import("@/components/terminal/pricing")).getNativePriceUsd;
+    const price = await load(chain);
+    return price != null && Number.isFinite(price) && price > 0 ? price : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Swap fee line from gas price × 250000 gas. USD only when native is priced. */
+export function swapFeeFromGasPrice(
+  gasPrice: bigint,
+  nativeSymbol: string,
+  nativePriceUsd: number | null
+): FeeEstimate {
+  if (gasPrice <= 0n) {
+    return { status: "unavailable", label: "Fee estimate unavailable." };
+  }
+  const nativeAmount = formatEther(250000n * gasPrice);
+  const usd =
+    nativePriceUsd != null && Number.isFinite(nativePriceUsd)
+      ? Number(nativeAmount) * nativePriceUsd
+      : null;
+  const usdPart =
+    usd != null
+      ? " (≈ $" +
+        usd.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+        ")"
+      : "";
+  return {
+    status: "ok",
+    nativeAmount,
+    nativeSymbol,
+    usd,
+    label: "Fee ≈ " + nativeAmount + " " + nativeSymbol + usdPart
+  };
+}
+
+const MOVE_KNOWN_ERRORS = new Set([
+  "Quote unavailable.",
+  "Approval transaction reverted.",
+  "Approval reset transaction reverted.",
+  "Token not recognized for send.",
+  "Network client unavailable."
+]);
+
+const MOVE_MAX_ERROR_CHARS = 120;
+
+/**
+ * Short, readable Confirm failure text. Never returns the raw provider dump
+ * (RPC URL, request arguments, eth_sendTransaction body). Prefers the wallet
+ * library's shortMessage, maps rejection / funds / revert cases, and falls
+ * back to "Transaction failed." when the message is long or carries request
+ * details.
+ */
+export function formatMoveTxError(err: unknown): string {
+  const e = (err && typeof err === "object" ? err : {}) as {
+    shortMessage?: unknown;
+    message?: unknown;
+    details?: unknown;
+    code?: unknown;
+    cause?: unknown;
+  };
+  const full =
+    typeof err === "string"
+      ? err
+      : [e.shortMessage, e.message, e.details]
+          .filter((v) => typeof v === "string")
+          .join("\n") || String(err);
+  const cause = e.cause as { code?: unknown } | undefined;
+  if (
+    e.code === 4001 ||
+    cause?.code === 4001 ||
+    /user rejected|user denied|rejected the request|denied transaction/i.test(
+      full
+    )
+  ) {
+    return "Transaction rejected.";
+  }
+  if (/insufficient funds/i.test(full)) {
+    return "Insufficient balance for this transaction.";
+  }
+  if (err == null || (typeof err !== "string" && typeof err !== "object")) {
+    return "Transaction failed.";
+  }
+  if (err instanceof Error && !err.message.trim() && !e.shortMessage) {
+    return "Transaction failed.";
+  }
+  const short =
+    typeof e.shortMessage === "string" && e.shortMessage.trim()
+      ? e.shortMessage
+      : full;
+  const first = short.split("\n")[0].trim();
+  if (MOVE_KNOWN_ERRORS.has(first)) return first;
+  if (/execution reverted|transaction reverted/i.test(full)) {
+    return "Transaction reverted.";
+  }
+  if (
+    !first ||
+    first.length > MOVE_MAX_ERROR_CHARS ||
+    /https?:\/\/|eth_sendTransaction|Request Arguments|Raw Call Arguments|[{}]/i.test(
+      first
+    )
+  ) {
+    return "Transaction failed.";
+  }
+  return first;
+}
+
 /** Build explorer tx URL when a hash exists. */
 export function txExplorerUrl(chainId: number, hash: string): string | null {
   const bases: Record<number, string> = {

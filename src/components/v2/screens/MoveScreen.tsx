@@ -30,6 +30,9 @@ import {
 import {
   ensureRouterAllowance,
   estimateErc20TransferFee,
+  formatMoveTxError,
+  loadNativePriceUsd,
+  swapFeeFromGasPrice,
   estimateSendFee,
   quoteSwapRoute,
   submitSend,
@@ -103,6 +106,8 @@ export default function MoveScreen({
       if (action === "send") {
         if (!recipientOk) return;
         const to = getAddress(recipient.trim()) as Address;
+        const nativePriceUsd = await loadNativePriceUsd(chain);
+        if (cancelled) return;
         if (isNativeSymbol(asset, chainId)) {
           const valueWei = parseUnits(
             amount,
@@ -113,7 +118,8 @@ export default function MoveScreen({
             account: walletAddress,
             to,
             valueWei,
-            nativeSymbol
+            nativeSymbol,
+            nativePriceUsd
           });
           if (!cancelled) setFee(est);
         } else {
@@ -134,7 +140,8 @@ export default function MoveScreen({
             token: tok.address as Address,
             to,
             amountWei,
-            nativeSymbol
+            nativeSymbol,
+            nativePriceUsd
           });
           if (!cancelled) setFee(est);
         }
@@ -151,20 +158,12 @@ export default function MoveScreen({
       if (cancelled) return;
       setQuote(q);
       try {
-        const gasPrice = await client.getGasPrice();
-        if (gasPrice > 0n) {
-          const { formatEther } = await import("viem");
-          const nativeAmount = formatEther(250000n * gasPrice);
-          setFee({
-            status: "ok",
-            nativeAmount,
-            nativeSymbol,
-            usd: null,
-            label: "Fee ≈ " + nativeAmount + " " + nativeSymbol
-          });
-        } else {
-          setFee({ status: "unavailable", label: "Fee estimate unavailable." });
-        }
+        const [gasPrice, nativePriceUsd] = await Promise.all([
+          client.getGasPrice(),
+          loadNativePriceUsd(chain)
+        ]);
+        if (cancelled) return;
+        setFee(swapFeeFromGasPrice(gasPrice, nativeSymbol, nativePriceUsd));
       } catch {
         setFee({ status: "unavailable", label: "Fee estimate unavailable." });
       }
@@ -320,12 +319,8 @@ export default function MoveScreen({
         setTxSuccess({ hash, url: txExplorerUrl(chainId, hash) });
       }
     } catch (e) {
-      const msg = e instanceof Error ? e.message : "Transaction failed.";
-      if (/user rejected|denied|rejected the request/i.test(msg)) {
-        setTxError("Transaction rejected.");
-      } else {
-        setTxError(msg);
-      }
+      // Short readable text only; never the raw provider dump.
+      setTxError(formatMoveTxError(e));
     } finally {
       setPending(false);
     }
@@ -549,7 +544,7 @@ export default function MoveScreen({
         </button>
       ) : (
         <div
-          className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-4 flex flex-col gap-2"}
+          className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-4 flex flex-col gap-2 w-full max-w-full min-w-0"}
           data-testid="v2-move-confirm"
         >
           <div className={"font-bold " + theme.primary}>Confirm</div>
@@ -581,7 +576,10 @@ export default function MoveScreen({
             <div className={"text-[11px] " + theme.muted}>{feeEstimateLabel}</div>
           )}
           {txError ? (
-            <p className={theme.warn} data-testid="v2-move-tx-error">
+            <p
+              className={theme.warn + " max-w-full break-words [overflow-wrap:anywhere]"}
+              data-testid="v2-move-tx-error"
+            >
               {txError}
             </p>
           ) : null}
