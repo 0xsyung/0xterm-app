@@ -16,13 +16,17 @@ import {
 import {
   NEWS_READER_CATEGORIES,
   categoryOf,
-  estimateReadTime,
   fetchNewsHeadlines,
   formatNewsAsOf,
-  formatNewsEditorialDate,
   newsThumbStyle,
   type NewsReaderCategoryFilter
 } from "@/components/terminal/news";
+import {
+  estimateReadTimeFromExcerpt,
+  formatNewsCardDate,
+  newsEmptyCopy,
+  sortNewsForEditorial
+} from "../news/editorial";
 import {
   getNewsMeta,
   listNewsArticles,
@@ -95,14 +99,19 @@ function Thumb({
 function NewsCard({
   article,
   theme,
-  variant
+  variant,
+  asOf
 }: {
   article: StoredNewsArticle;
   theme: ThemeConfig;
   variant: "lead" | "supporting" | "more";
+  asOf: number;
 }) {
   const cat = categoryOf(article.title);
-  const mins = estimateReadTime(article);
+  const mins = estimateReadTimeFromExcerpt(article.summary);
+  const dateLabel = formatNewsCardDate(article.publishedAt, asOf);
+  const meta =
+    mins == null ? dateLabel : dateLabel + " · " + mins + " min read";
   const titleClass =
     variant === "lead"
       ? "text-base font-bold leading-snug line-clamp-3"
@@ -132,7 +141,7 @@ function NewsCard({
         className={`text-[11px] ${theme.muted} tabular-nums`}
         data-testid="v2-news-card-meta"
       >
-        {`${formatNewsEditorialDate(article.publishedAt)} · ${mins} min read`}
+        {meta}
       </div>
     </a>
   );
@@ -190,10 +199,11 @@ export default function NewsScreen({ theme }: { theme: ThemeConfig }) {
   }, [refreshLocal]);
 
   const searched = searchNewsArticles(articles, query);
-  const results =
+  const categorized =
     category === "All"
       ? searched
       : searched.filter((a) => categoryOf(a.title) === category);
+  const results = sortNewsForEditorial(categorized, asOf);
   const searching = query.trim().length > 0;
   const lead = results[0];
   const supporting = results.slice(1, 3);
@@ -289,14 +299,14 @@ export default function NewsScreen({ theme }: { theme: ThemeConfig }) {
 
       {!loading && results.length === 0 ? (
         <p className={theme.muted} data-testid="v2-news-empty">
-          {searching ? "No matching news." : "No news accumulated yet."}
+          {newsEmptyCopy({ archiveCount: articles.length, searching })}
         </p>
       ) : results.length > 0 ? (
         <div className="flex flex-col gap-4 w-full" data-testid="v2-news-list">
           {lead && (
             <div className="grid grid-cols-1 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-3">
               <div className="min-h-0" data-testid="v2-news-lead">
-                <NewsCard article={lead} theme={theme} variant="lead" />
+                <NewsCard article={lead} theme={theme} variant="lead" asOf={asOf} />
               </div>
               {supporting.length > 0 && (
                 <div
@@ -313,6 +323,7 @@ export default function NewsScreen({ theme }: { theme: ThemeConfig }) {
                       article={it}
                       theme={theme}
                       variant="supporting"
+                      asOf={asOf}
                     />
                   ))}
                 </div>
@@ -333,6 +344,7 @@ export default function NewsScreen({ theme }: { theme: ThemeConfig }) {
                     article={it}
                     theme={theme}
                     variant="more"
+                    asOf={asOf}
                   />
                 ))}
               </div>

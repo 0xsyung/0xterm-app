@@ -21,11 +21,14 @@ function makeExtra(n: number): Incident[] {
 }
 
 describe("IncidentsPanel (#268/#270/#275/#277/#279/#281/#282/#284/#283/#285/#291/#296/#301/#303)", () => {
-  it("renders Soft Design A′ list: page-1 rows, b14g first, pagination shown (14 > page size 8; Soft ACK #303 Mercado Bitcoin ACTIVE)", () => {
+  it("renders Design A′ list: page-1 rows, chainflip first, pagination shown (17 > page size 8; Mercado Bitcoin ACTIVE)", () => {
     const onClose = vi.fn();
     render(<IncidentsPanel theme={theme} onClose={onClose} />);
     expect(screen.getByTestId("incidents-panel")).toBeTruthy();
     expect(screen.getByTestId("incident-list")).toBeTruthy();
+    expect(
+      screen.getByTestId("incident-row-chainflip-btc-eth-vault-exploit-2026-11-21")
+    ).toBeTruthy();
     expect(
       screen.getByTestId("incident-row-b14g-core-hardfork-recovery-2026-11-02")
     ).toBeTruthy();
@@ -63,16 +66,16 @@ describe("IncidentsPanel (#268/#270/#275/#277/#279/#281/#282/#284/#283/#285/#291
     expect(
       screen.getByTestId("incident-status-zachxbt-eu-cex-theft-2026-11-01").textContent
     ).toMatch(/ACTIVE/i);
+    // Page size 8: talis/vergex/flap and older are on later pages
     expect(
-      screen.getByTestId("incident-row-talis-protocol-injective-nft-exploit-2026-10-31")
-    ).toBeTruthy();
+      screen.queryByTestId("incident-row-talis-protocol-injective-nft-exploit-2026-10-31")
+    ).toBeNull();
     expect(
-      screen.getByTestId("incident-row-vergex-account-drain-2026-10-31")
-    ).toBeTruthy();
+      screen.queryByTestId("incident-row-vergex-account-drain-2026-10-31")
+    ).toBeNull();
     expect(
-      screen.getByTestId("incident-row-flap-kintsu-stonkbrokers-dns-frontend-2026-10-31")
-    ).toBeTruthy();
-    // Soft Design A′: 14 > page size 8 → page 1 shows 8; threshold+binance+older on page 2
+      screen.queryByTestId("incident-row-flap-kintsu-stonkbrokers-dns-frontend-2026-10-31")
+    ).toBeNull();
     expect(
       screen.queryByTestId(
         "incident-row-threshold-tbtc-mint-redeem-pause-cve-2026-98432-2026-10-30"
@@ -81,7 +84,7 @@ describe("IncidentsPanel (#268/#270/#275/#277/#279/#281/#282/#284/#283/#285/#291
     expect(screen.queryByTestId("incident-row-binance-hot-wallet-2026-10-30")).toBeNull();
     expect(screen.queryByTestId("incident-row-polymarket-debugbear-rum-2026-10-29")).toBeNull();
     expect(screen.queryByTestId("incident-row-hifi-finance-governance-2026-10-28")).toBeNull();
-    expect(screen.getByText(/14 reports/i)).toBeTruthy();
+    expect(screen.getByText(/17 reports/i)).toBeTruthy();
     expect(screen.getByTestId("incident-pagination")).toBeTruthy();
   });
 
@@ -142,7 +145,8 @@ describe("IncidentsPanel (#268/#270/#275/#277/#279/#281/#282/#284/#283/#285/#291
   });
 
   it("Soft ACK #285 renders BACKGROUND Soft-block Soft-after header Soft-before What", () => {
-    render(<IncidentsPanel theme={theme} onClose={vi.fn()} />);
+    const talis = incidents.find((i) => i.id === "talis-protocol-injective-nft-exploit-2026-10-31")!;
+    render(<IncidentsPanel theme={theme} onClose={vi.fn()} corpus={[talis]} />);
     fireEvent.click(
       screen.getByTestId("incident-row-talis-protocol-injective-nft-exploit-2026-10-31")
     );

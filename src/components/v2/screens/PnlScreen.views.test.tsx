@@ -1,0 +1,197 @@
+/** @vitest-environment jsdom */
+/**
+ * @file PnlScreen.views.test.tsx
+ * @description PnL Summary / Cost basis / History views, period filter, empty and unknown copy
+ */
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { FINANCE_THEME } from "../theme";
+import { V2Provider } from "../V2Context";
+import PnlScreen, {
+  type V2CostBasisRow,
+  type V2PnlHistoryRow,
+  type V2PnlSummary
+} from "./PnlScreen";
+
+const HOUR = 60 * 60 * 1000;
+
+function renderPnl(opts: {
+  isConnected?: boolean;
+  summary?: V2PnlSummary;
+  costBasis?: V2CostBasisRow[];
+  history?: V2PnlHistoryRow[];
+  holdingsCount?: number;
+  hasSnapshot?: boolean;
+}) {
+  const onConnect = vi.fn();
+  render(
+    <V2Provider>
+      <PnlScreen
+        theme={FINANCE_THEME}
+        isConnected={opts.isConnected ?? true}
+        summary={
+          opts.summary ?? {
+            unrealizedUsd: null,
+            realizedUsd: null,
+            totalUsd: null
+          }
+        }
+        costBasis={opts.costBasis ?? []}
+        history={opts.history ?? []}
+        holdingsCount={opts.holdingsCount ?? 0}
+        hasSnapshot={opts.hasSnapshot ?? false}
+        onConnect={onConnect}
+      />
+    </V2Provider>
+  );
+  return { onConnect };
+}
+
+const HISTORY: V2PnlHistoryRow[] = [
+  {
+    id: "recent",
+    time: new Date(Date.now() - HOUR).toISOString(),
+    type: "in",
+    asset: "ETH",
+    qty: "1",
+    usd: 3000,
+    txUrl: "https://etherscan.io/tx/0x1"
+  },
+  {
+    id: "old",
+    time: new Date(Date.now() - 10 * 24 * HOUR).toISOString(),
+    type: "out",
+    asset: "USDC",
+    qty: "5",
+    usd: -5
+  }
+];
+
+describe("PnlScreen views", () => {
+  afterEach(() => cleanup());
+
+  it("disconnected shows Connect CTA", () => {
+    const { onConnect } = renderPnl({ isConnected: false });
+    fireEvent.click(screen.getByTestId("v2-pnl-connect"));
+    expect(onConnect).toHaveBeenCalled();
+  });
+
+  it("globally empty wallet shows No PnL history yet", () => {
+    renderPnl({});
+    expect(screen.getByTestId("v2-pnl-empty").textContent).toBe(
+      "No PnL history yet."
+    );
+  });
+
+  it("holdings with unknown PnL show em dashes, never $0.00", () => {
+    renderPnl({ holdingsCount: 1 });
+    const summary = screen.getByTestId("v2-pnl-summary");
+    expect(summary.textContent).toMatch(/—/);
+    expect(summary.textContent).not.toMatch(/\$0\.00/);
+  });
+
+  it("summary shows signed values and marks losses", () => {
+    renderPnl({
+      holdingsCount: 2,
+      hasSnapshot: true,
+      summary: { unrealizedUsd: 12.5, realizedUsd: -3, totalUsd: 9.5 }
+    });
+    const text = screen.getByTestId("v2-pnl-summary").textContent || "";
+    expect(text).toMatch(/\+\$12\.50/);
+    expect(text).toMatch(/-\$3\.00/);
+  });
+
+  it("cost basis lists rows with snapshot source line and unknown avg cost dash", () => {
+    renderPnl({
+      holdingsCount: 2,
+      costBasis: [
+        {
+          symbol: "ETH",
+          qty: "1",
+          avgCostUsd: 2500,
+          markUsd: 3000,
+          unrealizedUsd: 500,
+          basisFromSnapshot: true
+        },
+        {
+          symbol: "USDC",
+          qty: "10",
+          avgCostUsd: null,
+          markUsd: null,
+          unrealizedUsd: null
+        }
+      ]
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    const basis = screen.getByTestId("v2-pnl-basis");
+    expect(basis.textContent).toMatch(/ETH/);
+    expect(basis.textContent).toMatch(
+      /Basis from on-platform fills and recorded snapshots\./
+    );
+    expect(basis.textContent).toMatch(/avg —/);
+  });
+
+  it("cost basis empty copy when there are no rows but history exists", () => {
+    renderPnl({ history: HISTORY });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    expect(screen.getByTestId("v2-pnl-basis").textContent).toBe(
+      "No cost basis rows yet."
+    );
+  });
+
+  it("history renders recorded rows with tx link and period chips filter them", () => {
+    renderPnl({ history: HISTORY });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    let list = screen.getByTestId("v2-pnl-history");
+    expect(list.textContent).toMatch(/in · ETH/);
+    expect(list.textContent).toMatch(/out · USDC/);
+    expect(list.querySelector("a")?.getAttribute("href")).toBe(
+      "https://etherscan.io/tx/0x1"
+    );
+    fireEvent.click(screen.getByText("24h"));
+    list = screen.getByTestId("v2-pnl-history");
+    expect(list.textContent).toMatch(/in · ETH/);
+    expect(list.textContent).not.toMatch(/out · USDC/);
+    fireEvent.click(screen.getByText("All"));
+    expect(screen.getByTestId("v2-pnl-history").textContent).toMatch(
+      /out · USDC/
+    );
+  });
+
+  it("history with no rows says No ledger rows yet", () => {
+    renderPnl({ holdingsCount: 1 });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history").textContent).toBe(
+      "No ledger rows yet."
+    );
+  });
+
+  it("Holdings link is present", () => {
+    renderPnl({ holdingsCount: 1 });
+    fireEvent.click(screen.getByTestId("v2-pnl-to-holdings"));
+    expect(screen.getByTestId("v2-pnl")).not.toBeNull();
+  });
+
+  it("cost basis shows avg cost and mark as unsigned prices, unrealized stays signed", () => {
+    renderPnl({
+      holdingsCount: 1,
+      hasSnapshot: true,
+      costBasis: [
+        {
+          symbol: "ETH",
+          qty: "1",
+          avgCostUsd: 1800,
+          markUsd: 2000,
+          unrealizedUsd: 200,
+          basisFromSnapshot: true
+        }
+      ]
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    const text = screen.getByTestId("v2-pnl-basis").textContent || "";
+    expect(text).toMatch(/avg \$1,800\.00 · mark \$2,000\.00/);
+    expect(text).not.toMatch(/avg \+/);
+    expect(text).not.toMatch(/mark \+/);
+    expect(text).toMatch(/\+\$200\.00/);
+  });
+});

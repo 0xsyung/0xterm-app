@@ -6,8 +6,13 @@
  */
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useAccount } from "wagmi";
 import type { ThemeConfig } from "@/components/terminal/types";
+import {
+  loadV2OpenPositions,
+  type V2OpenPosition
+} from "../positionsGateway";
 import { BTN_TOUCH, btnClass } from "@/components/terminal/ui/buttonClasses";
 import {
   V2_CHAIN_CHIPS,
@@ -23,6 +28,10 @@ export type V2HoldingRow = {
   valueUsd: number | null;
   change24h: number | null;
   pctOfPortfolio: number | null;
+  /** Present when mapped from portfolio — used for PnL snapshot keys. */
+  type?: "native" | "erc20" | "vault" | "poly";
+  address?: string;
+  priceUsd?: number | null;
 };
 
 function formatUsd(n: number | null): string {
@@ -55,6 +64,36 @@ export default function HoldingsScreen({
   const [chip, setChip] = useState<V2ChainChipId>("all");
   const [selected, setSelected] = useState<V2HoldingRow | null>(null);
   const [showPositions, setShowPositions] = useState(false);
+  const { address: walletAddress } = useAccount();
+  const [positionsStatus, setPositionsStatus] = useState<
+    "idle" | "loading" | "ok" | "error"
+  >("idle");
+  const [positions, setPositions] = useState<V2OpenPosition[]>([]);
+
+  useEffect(() => {
+    if (!showPositions || !walletAddress) {
+      if (!showPositions) {
+        setPositionsStatus("idle");
+        setPositions([]);
+      }
+      return;
+    }
+    let cancelled = false;
+    setPositionsStatus("loading");
+    void loadV2OpenPositions(walletAddress).then((res) => {
+      if (cancelled) return;
+      if (res.status === "ok") {
+        setPositions(res.positions);
+        setPositionsStatus("ok");
+      } else {
+        setPositions([]);
+        setPositionsStatus("error");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showPositions, walletAddress]);
 
   const filtered = useMemo(() => {
     if (chip === "all") return holdings;
@@ -154,10 +193,17 @@ export default function HoldingsScreen({
   }
 
   if (showPositions) {
+    const formatPx = (n: number | null) =>
+      n == null || !Number.isFinite(n) ? "—" : n.toLocaleString(undefined, { maximumFractionDigits: 6 });
+    const formatPnl = (n: number | null) => {
+      if (n == null || !Number.isFinite(n)) return "—";
+      const sign = n > 0 ? "+" : "";
+      return sign + n.toLocaleString(undefined, { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+    };
     return (
       <section
         data-testid="v2-holdings-positions"
-        className={`flex flex-col gap-3 p-4 ${theme.text}`}
+        className={"flex flex-col gap-3 p-4 " + theme.text}
       >
         <button
           type="button"
@@ -166,10 +212,63 @@ export default function HoldingsScreen({
         >
           ← Back
         </button>
-        <h2 className={`text-base font-bold ${theme.primary}`}>Positions</h2>
-        <p className={theme.muted} data-testid="v2-positions-empty">
-          No open positions.
-        </p>
+        <h2 className={"text-base font-bold " + theme.primary}>Positions</h2>
+        {positionsStatus === "loading" || positionsStatus === "idle" ? (
+          <p className={theme.muted} data-testid="v2-positions-loading">
+            Loading…
+          </p>
+        ) : positionsStatus === "error" ? (
+          <p className={theme.warn} data-testid="v2-positions-error">
+            Positions unavailable.
+          </p>
+        ) : positions.length === 0 ? (
+          <p className={theme.muted} data-testid="v2-positions-empty">
+            No open positions.
+          </p>
+        ) : (
+          <ul className="flex flex-col gap-1" data-testid="v2-positions-list">
+            {positions.map((pos) => (
+              <li
+                key={pos.coin + ":" + pos.side}
+                data-testid="v2-position-row"
+                className={
+                  "border " +
+                  theme.border +
+                  " " +
+                  theme.cardBg +
+                  " " +
+                  theme.rounded +
+                  " p-3 min-h-[44px]"
+                }
+              >
+                <div className="flex flex-col gap-1 md:flex-row md:items-center md:justify-between md:gap-3">
+                  <div className="min-w-0">
+                    <div className={"font-bold text-sm " + theme.primary}>
+                      {pos.coin}{" "}
+                      <span className={"text-[10px] uppercase " + theme.muted}>
+                        {pos.side}
+                      </span>
+                    </div>
+                    <div className={"text-[11px] tabular-nums " + theme.muted}>
+                      size {pos.size} · entry {formatPx(pos.entryPx)} · mark{" "}
+                      {formatPx(pos.markPx)}
+                    </div>
+                  </div>
+                  <div
+                    className={
+                      "text-sm tabular-nums font-bold " +
+                      (pos.unrealizedPnl != null && pos.unrealizedPnl < 0
+                        ? theme.warn
+                        : theme.primary)
+                    }
+                  >
+                    {formatPnl(pos.unrealizedPnl)}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
     );
   }

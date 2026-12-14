@@ -19,6 +19,12 @@ import PnlScreen, {
   type V2PnlHistoryRow,
   type V2PnlSummary
 } from "./screens/PnlScreen";
+import {
+  deriveCostBasis,
+  derivePnlSummary,
+  type V2Snapshot
+} from "./pnlDerive";
+import { readPortfolioSnapshot } from "@/components/terminal/pnl";
 import MoveScreen from "./screens/MoveScreen";
 import NewsScreen from "./screens/NewsScreen";
 import ReportsScreen from "./screens/ReportsScreen";
@@ -48,8 +54,6 @@ function V2ShellInner() {
     disconnect();
   }, [disconnect]);
 
-  // #310: one-shot clear of restored sessions on non-V2 chains so AppKit
-  // cannot reopen UnsupportedChain after a failed mobile switchChain.
   const [staleBanner, setStaleBanner] = useState<string | null>(null);
   const clearingStaleRef = useRef(false);
   useEffect(() => {
@@ -69,8 +73,6 @@ function V2ShellInner() {
     setStaleBanner(STALE_SESSION_BANNER);
   }, [isConnected, chainId, disconnect, close]);
 
-  // Live portfolio: empty when disconnected or while a fetch is in flight.
-  // Never invent balances — rows come from fetchPortfolioHoldings only.
   const [holdings, setHoldings] = useState<V2HoldingRow[]>([]);
   useEffect(() => {
     if (!isConnected || !address) {
@@ -91,16 +93,41 @@ function V2ShellInner() {
       cancelled = true;
     };
   }, [isConnected, address, chainId, wagmiConfig]);
+
+  const [snapshot, setSnapshot] = useState<V2Snapshot>(null);
+  useEffect(() => {
+    if (!isConnected || !address) {
+      setSnapshot(null);
+      return;
+    }
+    try {
+      const storage =
+        typeof window !== "undefined" ? window.localStorage : null;
+      setSnapshot(readPortfolioSnapshot(storage, address));
+    } catch {
+      setSnapshot(null);
+    }
+  }, [isConnected, address, holdings]);
+
   const summary: V2PnlSummary = useMemo(
-    () => ({ unrealizedUsd: null, realizedUsd: null, totalUsd: null }),
-    []
+    () => derivePnlSummary(holdings, snapshot),
+    [holdings, snapshot]
   );
-  const [costBasis] = useState<V2CostBasisRow[]>([]);
-  const [history] = useState<V2PnlHistoryRow[]>([]);
+  const costBasis: V2CostBasisRow[] = useMemo(
+    () => deriveCostBasis(holdings, snapshot),
+    [holdings, snapshot]
+  );
+  const history: V2PnlHistoryRow[] = useMemo(() => [], []);
+  const hasSnapshot = !!snapshot && Object.keys(snapshot.holdings || {}).length > 0;
 
   const gridBg = theme.hasGrid
     ? {
-        backgroundImage: `linear-gradient(${theme.gridColor} 1px, transparent 1px), linear-gradient(90deg, ${theme.gridColor} 1px, transparent 1px)`,
+        backgroundImage:
+          "linear-gradient(" +
+          theme.gridColor +
+          " 1px, transparent 1px), linear-gradient(90deg, " +
+          theme.gridColor +
+          " 1px, transparent 1px)",
         backgroundSize: "24px 24px"
       }
     : undefined;
@@ -108,7 +135,7 @@ function V2ShellInner() {
   return (
     <div
       data-testid="v2-shell"
-      className={`w-full h-full min-h-0 flex flex-col overflow-hidden ${theme.bg} ${theme.text} ${theme.font}`}
+      className={"w-full h-full min-h-0 flex flex-col overflow-hidden " + theme.bg + " " + theme.text + " " + theme.font}
       style={gridBg}
     >
       <V2Header
@@ -125,13 +152,13 @@ function V2ShellInner() {
           role="status"
           aria-live="polite"
           data-testid="v2-stale-session-banner"
-          className={`shrink-0 flex items-start gap-2 px-[calc(0.75rem_+_env(safe-area-inset-left))] pr-[calc(0.75rem_+_env(safe-area-inset-right))] py-2 text-[11px] leading-snug border-b ${theme.border} ${theme.warn}`}
+          className={"shrink-0 flex items-start gap-2 px-[calc(0.75rem_+_env(safe-area-inset-left))] pr-[calc(0.75rem_+_env(safe-area-inset-right))] py-2 text-[11px] leading-snug border-b " + theme.border + " " + theme.warn}
         >
           <span className="flex-1 min-w-0">{staleBanner}</span>
           <button
             type="button"
             data-testid="v2-stale-session-dismiss"
-            className={`shrink-0 min-h-[44px] px-3 uppercase tracking-widest text-[10px] border ${theme.border} ${theme.rounded}`}
+            className={"shrink-0 min-h-[44px] px-3 uppercase tracking-widest text-[10px] border " + theme.border + " " + theme.rounded}
             onClick={() => setStaleBanner(null)}
           >
             Dismiss
@@ -156,6 +183,8 @@ function V2ShellInner() {
             summary={summary}
             costBasis={costBasis}
             history={history}
+            holdingsCount={holdings.length}
+            hasSnapshot={hasSnapshot}
             onConnect={onWalletOpen}
           />
         ) : nav === "move" ? (
