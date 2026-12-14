@@ -171,4 +171,27 @@ describe("PnlScreen views", () => {
     fireEvent.click(screen.getByTestId("v2-pnl-to-holdings"));
     expect(screen.getByTestId("v2-pnl")).not.toBeNull();
   });
+
+  it("cost basis shows avg cost and mark as unsigned prices, unrealized stays signed", () => {
+    renderPnl({
+      holdingsCount: 1,
+      hasSnapshot: true,
+      costBasis: [
+        {
+          symbol: "ETH",
+          qty: "1",
+          avgCostUsd: 1800,
+          markUsd: 2000,
+          unrealizedUsd: 200,
+          basisFromSnapshot: true
+        }
+      ]
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    const text = screen.getByTestId("v2-pnl-basis").textContent || "";
+    expect(text).toMatch(/avg \$1,800\.00 · mark \$2,000\.00/);
+    expect(text).not.toMatch(/avg \+/);
+    expect(text).not.toMatch(/mark \+/);
+    expect(text).toMatch(/\+\$200\.00/);
+  });
 });

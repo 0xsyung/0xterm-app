@@ -52,6 +52,16 @@ function formatUsd(n: number | null): string {
   });
 }
 
+/** Prices (avg cost, mark): unsigned USD, or — when unknown. */
+function formatUsdPrice(n: number | null): string {
+  if (n == null || Number.isNaN(n)) return "—";
+  return n.toLocaleString(undefined, {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 2
+  });
+}
+
 export default function PnlScreen({
   theme,
   isConnected,
@@ -237,8 +247,8 @@ export default function PnlScreen({
                   <span className="tabular-nums">{formatUsd(row.unrealizedUsd)}</span>
                 </div>
                 <div className={"text-[11px] " + theme.muted}>
-                  qty {row.qty} · avg {formatUsd(row.avgCostUsd)} · mark{" "}
-                  {formatUsd(row.markUsd)}
+                  qty {row.qty} · avg {formatUsdPrice(row.avgCostUsd)} · mark{" "}
+                  {formatUsdPrice(row.markUsd)}
                 </div>
                 {row.basisFromSnapshot ? (
                   <div className={"text-[10px] mt-1 " + theme.muted}>

@@ -115,7 +115,7 @@ export async function estimateSendFee(opts: {
     const usdPart =
       usd != null
         ? " (≈ $" +
-          usd.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+          formatFeeUsd(usd) +
           ")"
         : "";
     return {
@@ -166,7 +166,7 @@ export async function estimateErc20TransferFee(opts: {
     const usdPart =
       usd != null
         ? " (≈ $" +
-          usd.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+          formatFeeUsd(usd) +
           ")"
         : "";
     return {
@@ -416,7 +416,7 @@ export function swapFeeFromGasPrice(
   const usdPart =
     usd != null
       ? " (≈ $" +
-        usd.toLocaleString(undefined, { maximumFractionDigits: 2 }) +
+        formatFeeUsd(usd) +
         ")"
       : "";
   return {
@@ -497,6 +497,23 @@ export function formatMoveTxError(err: unknown): string {
     return "Transaction failed.";
   }
   return first;
+}
+
+/**
+ * Fee USD text (without the $). Two decimals normally; a non-zero amount that
+ * would round to 0 at two decimals keeps enough decimals to show its first
+ * significant digits, so a real fee never displays as $0.
+ */
+export function formatFeeUsd(usd: number): string {
+  const abs = Math.abs(usd);
+  if (abs === 0 || abs >= 0.005) {
+    return usd.toLocaleString(undefined, { maximumFractionDigits: 2 });
+  }
+  const digits = Math.min(20, Math.ceil(-Math.log10(abs)) + 1);
+  return usd.toLocaleString(undefined, {
+    maximumFractionDigits: digits,
+    minimumFractionDigits: 0
+  });
 }
 
 /** Build explorer tx URL when a hash exists. */
