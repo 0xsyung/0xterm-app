@@ -76,6 +76,8 @@ describe("pnlDerive summary and cost basis", () => {
     expect(basis).toHaveLength(1);
     expect(basis[0]?.avgCostUsd).toBe(2800);
     expect(basis[0]?.basisFromSnapshot).toBe(true);
+    expect(basis[0]?.chainLabel).toBe("Ethereum");
+    expect(basis[0]?.chainId).toBe(1);
   });
 
   it("global empty only with no holdings, snapshot, or history", () => {

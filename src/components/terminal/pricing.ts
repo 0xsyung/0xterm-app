@@ -7,6 +7,7 @@
 import { parseAbi } from "viem";
 import type { Address, Chain, PublicClient } from "viem";
 import {
+  COMMON_TOKENS,
   DEX_REGISTRY,
   DEXSCREENER_CHAIN,
   NATIVE_TOKEN_ADDRESS,
@@ -24,7 +25,14 @@ import {
   pickDexPair
 } from "./dexscreener";
 
-const token0Abi = parseAbi(["function token0() view returns (address)"]);
+const tokenMetaAbi = parseAbi([
+  "function token0() view returns (address)",
+  "function decimals() view returns (uint8)"
+]);
+
+/** Reject on-chain quotes that are clearly not market prices (bad decimals / inverted reserves). */
+const ONCHAIN_PRICE_MAX = 1_000_000;
+const ONCHAIN_PRICE_MIN = 1e-8;
 
 // Native token USD price via DexScreener (cache per chain in-memory).
 const nativePriceCache: Record<number, number | null> = {};
@@ -46,6 +54,39 @@ const quoteFromPair = (picked: { priceUsd?: string | number | null }): {
     change24h: parseChange24h(picked as never)
   };
 };
+
+const sanitizeOnchainUsd = (priceUsd: number): number | null => {
+  if (!Number.isFinite(priceUsd)) return null;
+  if (priceUsd < ONCHAIN_PRICE_MIN || priceUsd > ONCHAIN_PRICE_MAX) return null;
+  return priceUsd;
+};
+
+/** Resolve ERC-20 decimals: COMMON_TOKENS first, then on-chain `decimals()`. */
+async function resolveTokenDecimals(
+  chain: Chain,
+  address: Address,
+  client: PublicClient
+): Promise<number> {
+  const common = COMMON_TOKENS[chain.id] || {};
+  for (const info of Object.values(common)) {
+    if (info.address.toLowerCase() === address.toLowerCase()) {
+      return info.decimals;
+    }
+  }
+  try {
+    const d = (await client.readContract({
+      address,
+      abi: tokenMetaAbi,
+      functionName: "decimals"
+    })) as number;
+    if (typeof d === "number" && Number.isFinite(d) && d >= 0 && d <= 36) {
+      return d;
+    }
+  } catch {
+    // fall through
+  }
+  return 18;
+}
 
 /**
  * Native USD via tokens/v1 on wrapped native (hardened — no search pairs[0]).
@@ -127,6 +168,7 @@ export const getTokenQuoteUsd = async (
   if (isNative) return getNativeQuoteUsd(chain, fetchImpl);
 
   // 1) DexScreener tokens/v1 by address + pickDexPair
+  //    Require baseToken.address match so a WETH/USDC pair cannot price USDC as WETH.
   if (slug) {
     try {
       const pairs = await fetchTokensV1(slug, [address], fetchImpl);
@@ -136,8 +178,13 @@ export const getTokenQuoteUsd = async (
         preferChains: [slug],
         majorGuard: true
       });
-      const q = picked ? quoteFromPair(picked) : null;
-      if (q) return q;
+      if (picked) {
+        const base = picked.baseToken?.address?.toLowerCase();
+        if (base === address.toLowerCase()) {
+          const q = quoteFromPair(picked);
+          if (q) return q;
+        }
+      }
     } catch {
       // fall through
     }
@@ -175,6 +222,9 @@ export const getTokenQuoteUsd = async (
 
   // 3) On-chain V3 pool (quote vs wrapped native)
   // 4) On-chain V2 pool (quote vs wrapped native)
+  //    Both paths adjust for token decimals. Raw Uniswap prices are in wei units;
+  //    skipping 10^(decToken-decNative) for a 6-decimal stable vs 18-decimal WETH
+  //    inflates USD by ~10^12 (hundreds of trillions in portfolio totals).
   const dexes = DEX_REGISTRY[chain.id] || [];
   const wrappedNative = WRAPPED_NATIVE[chain.id];
   if (!wrappedNative || dexes.length === 0)
@@ -182,6 +232,9 @@ export const getTokenQuoteUsd = async (
 
   const nativeUsd = await getNativeQuoteUsd(chain, fetchImpl);
   if (nativeUsd.priceUsd === null) return { priceUsd: null, change24h: null };
+
+  const tokenDecimals = await resolveTokenDecimals(chain, address, client);
+  const nativeDecimals = 18;
 
   for (const dex of dexes) {
     if (dex.type === "V3") {
@@ -197,7 +250,7 @@ export const getTokenQuoteUsd = async (
           const [token0, slot0] = await Promise.all([
             client.readContract({
               address: pool,
-              abi: token0Abi,
+              abi: tokenMetaAbi,
               functionName: "token0"
             }),
             client.readContract({
@@ -206,12 +259,24 @@ export const getTokenQuoteUsd = async (
               functionName: "slot0"
             })
           ]);
-          const sqrtPrice = Number(slot0[0]) / 2 ** 96;
+          const sqrtPriceX96 = slot0[0] as bigint;
+          // Use Number only after scaling into a safer range via string ratio when possible.
+          const sqrtPrice = Number(sqrtPriceX96) / 2 ** 96;
+          if (!Number.isFinite(sqrtPrice) || sqrtPrice <= 0) continue;
           const pRaw = Math.pow(sqrtPrice, 2);
+          if (!Number.isFinite(pRaw) || pRaw <= 0) continue;
           const isToken0 =
             (token0 as string).toLowerCase() === address.toLowerCase();
-          const priceInNative = isToken0 ? pRaw : 1 / pRaw;
-          return { priceUsd: priceInNative * nativeUsd.priceUsd, change24h: null };
+          // Human price of our token in native = raw(token0/token1) adjusted by decimals.
+          const dec0 = isToken0 ? tokenDecimals : nativeDecimals;
+          const dec1 = isToken0 ? nativeDecimals : tokenDecimals;
+          const priceToken0InToken1 = pRaw * Math.pow(10, dec0 - dec1);
+          const priceInNative = isToken0
+            ? priceToken0InToken1
+            : 1 / priceToken0InToken1;
+          if (!Number.isFinite(priceInNative) || priceInNative <= 0) continue;
+          const usd = sanitizeOnchainUsd(priceInNative * nativeUsd.priceUsd);
+          if (usd != null) return { priceUsd: usd, change24h: null };
         } catch {
           continue;
         }
@@ -228,7 +293,7 @@ export const getTokenQuoteUsd = async (
         const [token0, reserves] = await Promise.all([
           client.readContract({
             address: pair,
-            abi: uniV2PairAbi,
+            abi: tokenMetaAbi,
             functionName: "token0"
           }),
           client.readContract({
@@ -241,9 +306,14 @@ export const getTokenQuoteUsd = async (
           (token0 as string).toLowerCase() === address.toLowerCase();
         const reserveToken = isToken0 ? reserves[0] : reserves[1];
         const reserveNative = isToken0 ? reserves[1] : reserves[0];
-        if (reserveNative === 0n) continue;
-        const priceInNative = Number(reserveToken) / Number(reserveNative);
-        return { priceUsd: priceInNative * nativeUsd.priceUsd, change24h: null };
+        if (reserveToken === 0n || reserveNative === 0n) continue;
+        // Human native per token = (reserveNative/10^dN) / (reserveToken/10^dT)
+        const priceInNative =
+          (Number(reserveNative) / Number(reserveToken)) *
+          Math.pow(10, tokenDecimals - nativeDecimals);
+        if (!Number.isFinite(priceInNative) || priceInNative <= 0) continue;
+        const usd = sanitizeOnchainUsd(priceInNative * nativeUsd.priceUsd);
+        if (usd != null) return { priceUsd: usd, change24h: null };
       } catch {
         continue;
       }

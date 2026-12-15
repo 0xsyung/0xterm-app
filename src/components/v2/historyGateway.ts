@@ -1,0 +1,91 @@
+/**
+ * @file historyGateway.ts
+ * @description Lazy PnL History loader from Hyperliquid userFills (real rows only)
+ * @license Proprietary / All Rights Reserved
+ * © 2026 0xTERM. All rights reserved. Unauthorized copying or distribution is strictly prohibited.
+ */
+import {
+  fetchUserFills,
+  type HlUserFill
+} from "@/components/terminal/hyperliquid/info";
+import type { HlNetwork } from "@/components/terminal/hyperliquid/config";
+import type { V2PnlHistoryRow } from "./screens/PnlScreen";
+
+export type V2HistoryResult =
+  | { status: "ok"; rows: V2PnlHistoryRow[] }
+  | { status: "error"; message: string };
+
+export type V2HistoryFetcher = (
+  userAddress: string,
+  network?: HlNetwork
+) => Promise<V2HistoryResult>;
+
+let fetcher: V2HistoryFetcher | null = null;
+
+export function setV2HistoryFetcher(next: V2HistoryFetcher | null): void {
+  fetcher = next;
+}
+
+/** Map HL side/dir onto in | out | swap for the History table. */
+export function mapFillType(fill: HlUserFill): string {
+  const dir = (fill.dir || "").toLowerCase();
+  if (dir.includes("open") && dir.includes("long")) return "in";
+  if (dir.includes("open") && dir.includes("short")) return "out";
+  if (dir.includes("close")) return "swap";
+  const side = (fill.side || "").toLowerCase();
+  if (side === "b" || side === "buy") return "in";
+  if (side === "a" || side === "sell") return "out";
+  return "swap";
+}
+
+export function mapHlFillsToHistory(fills: readonly HlUserFill[]): V2PnlHistoryRow[] {
+  const rows: V2PnlHistoryRow[] = [];
+  for (const f of fills) {
+    if (!f || f.time == null) continue;
+    const qtyNum = Number(f.sz);
+    const pxNum = Number(f.px);
+    if (!Number.isFinite(qtyNum) || qtyNum === 0) continue;
+    const usd =
+      Number.isFinite(pxNum) && pxNum > 0 ? Math.abs(qtyNum) * pxNum : null;
+    const id =
+      f.tid != null
+        ? `hl-${f.tid}`
+        : `hl-${f.time}-${f.coin}-${f.oid ?? ""}`;
+    rows.push({
+      id,
+      time: new Date(f.time).toISOString(),
+      type: mapFillType(f),
+      asset: f.coin,
+      qty: String(f.sz),
+      usd,
+      // HL fills have no public EVM tx hash; omit txUrl rather than invent one.
+    });
+  }
+  rows.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
+  return rows;
+}
+
+export async function fetchV2PnlHistory(
+  userAddress: string,
+  network: HlNetwork = "mainnet"
+): Promise<V2HistoryResult> {
+  try {
+    const fills = await fetchUserFills(network, userAddress);
+    return { status: "ok", rows: mapHlFillsToHistory(fills) };
+  } catch (e) {
+    return {
+      status: "error",
+      message: e instanceof Error ? e.message : "History unavailable."
+    };
+  }
+}
+
+export async function loadV2PnlHistory(
+  userAddress: string,
+  network: HlNetwork = "mainnet"
+): Promise<V2HistoryResult> {
+  if (!fetcher) {
+    fetcher = fetchV2PnlHistory;
+  }
+  return fetcher(userAddress, network);
+}

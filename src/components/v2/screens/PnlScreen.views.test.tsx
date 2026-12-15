@@ -20,9 +20,10 @@ function renderPnl(opts: {
   summary?: V2PnlSummary;
   costBasis?: V2CostBasisRow[];
   history?: V2PnlHistoryRow[];
+  historyStatus?: "idle" | "loading" | "ok" | "error";
   holdingsCount?: number;
   hasSnapshot?: boolean;
-}) {
+} = {}) {
   const onConnect = vi.fn();
   render(
     <V2Provider>
@@ -38,6 +39,7 @@ function renderPnl(opts: {
         }
         costBasis={opts.costBasis ?? []}
         history={opts.history ?? []}
+        historyStatus={opts.historyStatus ?? "ok"}
         holdingsCount={opts.holdingsCount ?? 0}
         hasSnapshot={opts.hasSnapshot ?? false}
         onConnect={onConnect}
@@ -107,6 +109,8 @@ describe("PnlScreen views", () => {
       costBasis: [
         {
           symbol: "ETH",
+          chainId: 1,
+          chainLabel: "Ethereum",
           qty: "1",
           avgCostUsd: 2500,
           markUsd: 3000,
@@ -115,6 +119,8 @@ describe("PnlScreen views", () => {
         },
         {
           symbol: "USDC",
+          chainId: 42161,
+          chainLabel: "Arbitrum One",
           qty: "10",
           avgCostUsd: null,
           markUsd: null,
@@ -125,6 +131,8 @@ describe("PnlScreen views", () => {
     fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
     const basis = screen.getByTestId("v2-pnl-basis");
     expect(basis.textContent).toMatch(/ETH/);
+    expect(basis.textContent).toMatch(/Ethereum/);
+    expect(basis.textContent).toMatch(/Arbitrum One/);
     expect(basis.textContent).toMatch(
       /Basis from on-platform fills and recorded snapshots\./
     );
@@ -163,6 +171,14 @@ describe("PnlScreen views", () => {
     fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
     expect(screen.getByTestId("v2-pnl-history").textContent).toBe(
       "No ledger rows yet."
+    );
+  });
+
+  it("failed history source says History unavailable", () => {
+    renderPnl({ holdingsCount: 1, historyStatus: "error" });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history-error").textContent).toBe(
+      "History unavailable."
     );
   });
 

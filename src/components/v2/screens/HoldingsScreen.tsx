@@ -49,15 +49,20 @@ function formatPct(n: number | null): string {
   return `${sign}${n.toFixed(2)}%`;
 }
 
+export type V2HoldingsStatus = "idle" | "loading" | "ok" | "error";
+
 export default function HoldingsScreen({
   theme,
   isConnected,
   holdings,
+  holdingsStatus = "ok",
   onConnect
 }: {
   theme: ThemeConfig;
   isConnected: boolean;
   holdings: V2HoldingRow[];
+  /** Distinguishes loading / failed / empty. Default ok for presentational tests. */
+  holdingsStatus?: V2HoldingsStatus;
   onConnect: () => void;
 }) {
   const { goTrade } = useV2();
@@ -102,14 +107,14 @@ export default function HoldingsScreen({
     return holdings.filter((h) => h.chainId === meta.chainId);
   }, [holdings, chip]);
 
-  const totalUsd = useMemo(
-    () =>
-      filtered.reduce(
-        (acc, h) => acc + (h.valueUsd != null ? h.valueUsd : 0),
-        0
-      ),
-    [filtered]
-  );
+  const totalUsd = useMemo(() => {
+    if (holdingsStatus === "loading" || holdingsStatus === "idle") return null;
+    if (holdingsStatus === "error") return null;
+    return filtered.reduce(
+      (acc, h) => acc + (h.valueUsd != null ? h.valueUsd : 0),
+      0
+    );
+  }, [filtered, holdingsStatus]);
 
   const change24h = useMemo(() => {
     const priced = filtered.filter((h) => h.change24h != null && h.valueUsd != null);
@@ -348,7 +353,15 @@ export default function HoldingsScreen({
         })}
       </div>
 
-      {filtered.length === 0 ? (
+      {holdingsStatus === "loading" || holdingsStatus === "idle" ? (
+        <p className={theme.muted} data-testid="v2-holdings-loading">
+          Loading…
+        </p>
+      ) : holdingsStatus === "error" ? (
+        <p className={theme.warn} data-testid="v2-holdings-error">
+          Holdings unavailable.
+        </p>
+      ) : filtered.length === 0 ? (
         <p className={theme.muted} data-testid="v2-holdings-empty">
           No assets match this filter.
         </p>

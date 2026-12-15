@@ -24,6 +24,9 @@ export type V2PnlSummary = {
 
 export type V2CostBasisRow = {
   symbol: string;
+  /** Full Holdings chain label (Ethereum, Arbitrum One, …). */
+  chainLabel?: string;
+  chainId?: number;
   qty: string;
   avgCostUsd: number | null;
   markUsd: number | null;
@@ -31,6 +34,8 @@ export type V2CostBasisRow = {
   /** True when avg cost came from a recorded snapshot. */
   basisFromSnapshot?: boolean;
 };
+
+export type V2HistoryStatus = "idle" | "loading" | "ok" | "error";
 
 export type V2PnlHistoryRow = {
   id: string;
@@ -68,6 +73,7 @@ export default function PnlScreen({
   summary,
   costBasis,
   history,
+  historyStatus = "ok",
   holdingsCount = 0,
   hasSnapshot = false,
   onConnect
@@ -77,6 +83,7 @@ export default function PnlScreen({
   summary: V2PnlSummary;
   costBasis: V2CostBasisRow[];
   history: V2PnlHistoryRow[];
+  historyStatus?: V2HistoryStatus;
   holdingsCount?: number;
   hasSnapshot?: boolean;
   onConnect: () => void;
@@ -239,12 +246,19 @@ export default function PnlScreen({
           ) : (
             costBasis.map((row) => (
               <li
-                key={row.symbol}
+                key={(row.chainId != null ? String(row.chainId) : row.chainLabel || "") + ":" + row.symbol}
                 className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-3 min-h-[44px]"}
               >
                 <div className="flex justify-between gap-2">
-                  <span className={"font-bold " + theme.primary}>{row.symbol}</span>
-                  <span className="tabular-nums">{formatUsd(row.unrealizedUsd)}</span>
+                  <span className={"font-bold min-w-0 " + theme.primary}>
+                    {row.symbol}{" "}
+                    {row.chainLabel ? (
+                      <span className={"text-[10px] font-normal " + theme.muted}>
+                        {row.chainLabel}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="tabular-nums shrink-0">{formatUsd(row.unrealizedUsd)}</span>
                 </div>
                 <div className={"text-[11px] " + theme.muted}>
                   qty {row.qty} · avg {formatUsdPrice(row.avgCostUsd)} · mark{" "}
@@ -261,7 +275,15 @@ export default function PnlScreen({
         </ul>
       ) : (
         <ul className="flex flex-col gap-1" data-testid="v2-pnl-history">
-          {filteredHistory.length === 0 ? (
+          {historyStatus === "loading" || historyStatus === "idle" ? (
+            <p className={theme.muted} data-testid="v2-pnl-history-loading">
+              Loading…
+            </p>
+          ) : historyStatus === "error" ? (
+            <p className={theme.warn} data-testid="v2-pnl-history-error">
+              History unavailable.
+            </p>
+          ) : filteredHistory.length === 0 ? (
             <p className={theme.muted}>No ledger rows yet.</p>
           ) : (
             filteredHistory.map((row) => (
