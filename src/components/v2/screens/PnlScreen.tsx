@@ -262,6 +262,10 @@ export default function PnlScreen({
               <p className={theme.warn} data-testid="v2-pnl-basis-unavailable">
                 Holdings unavailable.
               </p>
+            ) : holdingsPending ? (
+              <p className={theme.muted} data-testid="v2-pnl-basis-loading">
+                Loading…
+              </p>
             ) : (
               <p className={theme.muted}>No cost basis rows yet.</p>
             )

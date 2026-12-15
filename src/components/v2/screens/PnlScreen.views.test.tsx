@@ -306,4 +306,46 @@ describe("PnlScreen views", () => {
     expect(text).not.toMatch(/Holdings unavailable\./);
     expect(text).not.toMatch(/No cost basis rows yet\./);
   });
+
+  it("while holdings are loading and history exists, empty cost basis says Loading", () => {
+    renderPnl({
+      holdingsStatus: "loading",
+      history: [
+        {
+          id: "1",
+          time: "2026-12-15T06:48:59.945Z",
+          type: "in",
+          asset: "HYPE",
+          qty: "1",
+          usd: 10
+        }
+      ]
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    expect(screen.getByTestId("v2-pnl-basis-loading").textContent).toBe(
+      "Loading…"
+    );
+    expect(screen.queryByText("No cost basis rows yet.")).toBeNull();
+  });
+
+  it("while holdings are idle and history exists, empty cost basis says Loading", () => {
+    renderPnl({
+      holdingsStatus: "idle",
+      history: [
+        {
+          id: "1",
+          time: "2026-12-15T06:48:59.945Z",
+          type: "in",
+          asset: "HYPE",
+          qty: "1",
+          usd: 10
+        }
+      ]
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    expect(screen.getByTestId("v2-pnl-basis-loading").textContent).toBe(
+      "Loading…"
+    );
+    expect(screen.queryByText("No cost basis rows yet.")).toBeNull();
+  });
 });
