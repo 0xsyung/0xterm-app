@@ -12,10 +12,15 @@ import { useAppKit } from "@reown/appkit/react";
 import { getV2Theme } from "./theme";
 import { V2Provider, useV2 } from "./V2Context";
 import V2Header from "./V2Header";
-import HoldingsScreen, { type V2HoldingRow } from "./screens/HoldingsScreen";
+import HoldingsScreen, {
+  type V2HoldingRow,
+  type V2HoldingsStatus
+} from "./screens/HoldingsScreen";
 import { loadV2Holdings } from "./holdingsGateway";
+import { loadV2PnlHistory } from "./historyGateway";
 import PnlScreen, {
   type V2CostBasisRow,
+  type V2HistoryStatus,
   type V2PnlHistoryRow,
   type V2PnlSummary
 } from "./screens/PnlScreen";
@@ -74,19 +79,29 @@ function V2ShellInner() {
   }, [isConnected, chainId, disconnect, close]);
 
   const [holdings, setHoldings] = useState<V2HoldingRow[]>([]);
+  const [holdingsStatus, setHoldingsStatus] =
+    useState<V2HoldingsStatus>("idle");
   useEffect(() => {
     if (!isConnected || !address) {
       setHoldings((prev) => (prev.length === 0 ? prev : []));
+      setHoldingsStatus("idle");
       return;
     }
     let cancelled = false;
     setHoldings((prev) => (prev.length === 0 ? prev : []));
+    setHoldingsStatus("loading");
     void loadV2Holdings(address, wagmiConfig).then(
       (rows) => {
-        if (!cancelled) setHoldings(rows);
+        if (!cancelled) {
+          setHoldings(rows);
+          setHoldingsStatus("ok");
+        }
       },
       () => {
-        if (!cancelled) setHoldings([]);
+        if (!cancelled) {
+          setHoldings([]);
+          setHoldingsStatus("error");
+        }
       }
     );
     return () => {
@@ -117,7 +132,31 @@ function V2ShellInner() {
     () => deriveCostBasis(holdings, snapshot),
     [holdings, snapshot]
   );
-  const history: V2PnlHistoryRow[] = useMemo(() => [], []);
+  const [history, setHistory] = useState<V2PnlHistoryRow[]>([]);
+  const [historyStatus, setHistoryStatus] =
+    useState<V2HistoryStatus>("idle");
+  useEffect(() => {
+    if (!isConnected || !address) {
+      setHistory([]);
+      setHistoryStatus("idle");
+      return;
+    }
+    let cancelled = false;
+    setHistoryStatus("loading");
+    void loadV2PnlHistory(address).then((res) => {
+      if (cancelled) return;
+      if (res.status === "ok") {
+        setHistory(res.rows);
+        setHistoryStatus("ok");
+      } else {
+        setHistory([]);
+        setHistoryStatus("error");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isConnected, address]);
   const hasSnapshot = !!snapshot && Object.keys(snapshot.holdings || {}).length > 0;
 
   const gridBg = theme.hasGrid
@@ -174,6 +213,7 @@ function V2ShellInner() {
             theme={theme}
             isConnected={!!isConnected}
             holdings={holdings}
+            holdingsStatus={holdingsStatus}
             onConnect={onWalletOpen}
           />
         ) : nav === "pnl" ? (
@@ -183,7 +223,9 @@ function V2ShellInner() {
             summary={summary}
             costBasis={costBasis}
             history={history}
+            historyStatus={historyStatus}
             holdingsCount={holdings.length}
+            holdingsStatus={holdingsStatus}
             hasSnapshot={hasSnapshot}
             onConnect={onWalletOpen}
           />

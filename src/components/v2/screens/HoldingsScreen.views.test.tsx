@@ -43,7 +43,11 @@ const ROWS: V2HoldingRow[] = [
   }
 ];
 
-function renderHoldings(isConnected = true, holdings: V2HoldingRow[] = ROWS) {
+function renderHoldings(
+  isConnected = true,
+  holdings: V2HoldingRow[] = ROWS,
+  holdingsStatus: "idle" | "loading" | "ok" | "error" = "ok"
+) {
   const onConnect = vi.fn();
   render(
     <V2Provider>
@@ -51,6 +55,7 @@ function renderHoldings(isConnected = true, holdings: V2HoldingRow[] = ROWS) {
         theme={FINANCE_THEME}
         isConnected={isConnected}
         holdings={holdings}
+        holdingsStatus={holdingsStatus}
         onConnect={onConnect}
       />
     </V2Provider>
@@ -90,6 +95,24 @@ describe("HoldingsScreen views", () => {
     expect(screen.getByTestId("v2-holdings-empty").textContent).toBe(
       "No assets match this filter."
     );
+  });
+
+  it("loading shows Loading… and PORTFOLIO as em dash, keeps chips", () => {
+    renderHoldings(true, [], "loading");
+    expect(screen.getByTestId("v2-holdings-loading").textContent).toBe("Loading…");
+    expect(screen.getByTestId("v2-holdings-total").textContent).toBe("—");
+    expect(screen.getByTestId("v2-chain-chips")).toBeTruthy();
+    expect(screen.getByTestId("v2-holdings-positions-link")).toBeTruthy();
+    expect(screen.queryByTestId("v2-holdings-empty")).toBeNull();
+  });
+
+  it("failed load shows Holdings unavailable and PORTFOLIO as em dash", () => {
+    renderHoldings(true, [], "error");
+    expect(screen.getByTestId("v2-holdings-error").textContent).toBe(
+      "Holdings unavailable."
+    );
+    expect(screen.getByTestId("v2-holdings-total").textContent).toBe("—");
+    expect(screen.queryByTestId("v2-holdings-empty")).toBeNull();
   });
 
   it("unpriced rows leave 24h as dash", () => {

@@ -33,6 +33,10 @@ vi.mock("./holdingsGateway", () => ({
   loadV2Holdings: vi.fn(async () => [])
 }));
 
+vi.mock("./historyGateway", () => ({
+  loadV2PnlHistory: vi.fn(async () => ({ status: "ok" as const, rows: [] }))
+}));
+
 vi.mock("@reown/appkit/react", () => ({
   useAppKit: () => ({ open: openMock, close: closeMock })
 }));
@@ -50,6 +54,7 @@ describe("V2Shell stale session (#310)", () => {
       chainId: undefined
     };
   });
+
 
   afterEach(() => {
     cleanup();

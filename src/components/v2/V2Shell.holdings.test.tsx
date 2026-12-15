@@ -42,6 +42,10 @@ vi.mock("./holdingsGateway", () => ({
     loadV2HoldingsMock(...args)
 }));
 
+vi.mock("./historyGateway", () => ({
+  loadV2PnlHistory: vi.fn(async () => ({ status: "ok" as const, rows: [] }))
+}));
+
 import V2Shell from "./V2Shell";
 
 describe("V2Shell live Holdings wiring", () => {
@@ -115,5 +119,38 @@ describe("V2Shell live Holdings wiring", () => {
     });
     expect(screen.getByTestId("v2-holdings-empty")).toBeTruthy();
     expect(screen.queryByTestId("v2-holdings-connect")).toBeNull();
+  });
+
+  it("shows Loading… while holdings fetch is in flight", async () => {
+    accountState = {
+      address: "0x1111111111111111111111111111111111111111",
+      isConnected: true,
+      chainId: 1
+    };
+    let resolve!: (rows: V2HoldingRow[]) => void;
+    loadV2HoldingsMock.mockReturnValue(
+      new Promise<V2HoldingRow[]>((r) => {
+        resolve = r;
+      })
+    );
+    render(<V2Shell />);
+    expect(await screen.findByTestId("v2-holdings-loading")).toBeTruthy();
+    expect(screen.getByTestId("v2-holdings-total").textContent).toBe("—");
+    resolve([]);
+    await waitFor(() => {
+      expect(screen.getByTestId("v2-holdings-empty")).toBeTruthy();
+    });
+  });
+
+  it("shows Holdings unavailable when the live fetch rejects", async () => {
+    accountState = {
+      address: "0x1111111111111111111111111111111111111111",
+      isConnected: true,
+      chainId: 1
+    };
+    loadV2HoldingsMock.mockRejectedValue(new Error("rpc down"));
+    render(<V2Shell />);
+    expect(await screen.findByTestId("v2-holdings-error")).toBeTruthy();
+    expect(screen.getByTestId("v2-holdings-total").textContent).toBe("—");
   });
 });

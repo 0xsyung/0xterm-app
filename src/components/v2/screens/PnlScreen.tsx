@@ -11,6 +11,7 @@ import type { ThemeConfig } from "@/components/terminal/types";
 import { BTN_TOUCH, btnClass } from "@/components/terminal/ui/buttonClasses";
 import { V2_PNL_PERIODS, type V2PnlPeriod } from "../nav";
 import { useV2 } from "../V2Context";
+import type { V2HoldingsStatus } from "./HoldingsScreen";
 import {
   filterHistoryByPeriod,
   isPnlGloballyEmpty
@@ -24,6 +25,9 @@ export type V2PnlSummary = {
 
 export type V2CostBasisRow = {
   symbol: string;
+  /** Full Holdings chain label (Ethereum, Arbitrum One, …). */
+  chainLabel?: string;
+  chainId?: number;
   qty: string;
   avgCostUsd: number | null;
   markUsd: number | null;
@@ -31,6 +35,8 @@ export type V2CostBasisRow = {
   /** True when avg cost came from a recorded snapshot. */
   basisFromSnapshot?: boolean;
 };
+
+export type V2HistoryStatus = "idle" | "loading" | "ok" | "error";
 
 export type V2PnlHistoryRow = {
   id: string;
@@ -68,7 +74,9 @@ export default function PnlScreen({
   summary,
   costBasis,
   history,
+  historyStatus = "ok",
   holdingsCount = 0,
+  holdingsStatus = "ok",
   hasSnapshot = false,
   onConnect
 }: {
@@ -77,7 +85,9 @@ export default function PnlScreen({
   summary: V2PnlSummary;
   costBasis: V2CostBasisRow[];
   history: V2PnlHistoryRow[];
+  historyStatus?: V2HistoryStatus;
   holdingsCount?: number;
+  holdingsStatus?: V2HoldingsStatus;
   hasSnapshot?: boolean;
   onConnect: () => void;
 }) {
@@ -90,8 +100,15 @@ export default function PnlScreen({
     [history, period]
   );
 
+  const hasReal =
+    holdingsCount > 0 || hasSnapshot || history.length > 0;
+  const holdingsPending =
+    holdingsStatus === "loading" || holdingsStatus === "idle";
+
   const empty = useMemo(
     () =>
+      holdingsStatus === "ok" &&
+      historyStatus === "ok" &&
       isPnlGloballyEmpty(
         holdingsCount,
         hasSnapshot
@@ -99,8 +116,10 @@ export default function PnlScreen({
           : null,
         history.length
       ),
-    [holdingsCount, hasSnapshot, history.length]
+    [holdingsStatus, historyStatus, holdingsCount, hasSnapshot, history.length]
   );
+
+  const showLoading = holdingsPending && !hasReal;
 
   if (!isConnected) {
     return (
@@ -198,7 +217,11 @@ export default function PnlScreen({
         ))}
       </div>
 
-      {empty ? (
+      {showLoading ? (
+        <p className={theme.muted} data-testid="v2-pnl-loading">
+          Loading…
+        </p>
+      ) : empty ? (
         <p className={theme.muted} data-testid="v2-pnl-empty">
           No PnL history yet.
         </p>
@@ -235,16 +258,33 @@ export default function PnlScreen({
       ) : view === "basis" ? (
         <ul className="flex flex-col gap-1" data-testid="v2-pnl-basis">
           {costBasis.length === 0 ? (
-            <p className={theme.muted}>No cost basis rows yet.</p>
+            holdingsStatus === "error" ? (
+              <p className={theme.warn} data-testid="v2-pnl-basis-unavailable">
+                Holdings unavailable.
+              </p>
+            ) : holdingsPending ? (
+              <p className={theme.muted} data-testid="v2-pnl-basis-loading">
+                Loading…
+              </p>
+            ) : (
+              <p className={theme.muted}>No cost basis rows yet.</p>
+            )
           ) : (
             costBasis.map((row) => (
               <li
-                key={row.symbol}
+                key={(row.chainId != null ? String(row.chainId) : row.chainLabel || "") + ":" + row.symbol}
                 className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-3 min-h-[44px]"}
               >
                 <div className="flex justify-between gap-2">
-                  <span className={"font-bold " + theme.primary}>{row.symbol}</span>
-                  <span className="tabular-nums">{formatUsd(row.unrealizedUsd)}</span>
+                  <span className={"font-bold min-w-0 " + theme.primary}>
+                    {row.symbol}{" "}
+                    {row.chainLabel ? (
+                      <span className={"text-[10px] font-normal " + theme.muted}>
+                        {row.chainLabel}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="tabular-nums shrink-0">{formatUsd(row.unrealizedUsd)}</span>
                 </div>
                 <div className={"text-[11px] " + theme.muted}>
                   qty {row.qty} · avg {formatUsdPrice(row.avgCostUsd)} · mark{" "}
@@ -261,7 +301,15 @@ export default function PnlScreen({
         </ul>
       ) : (
         <ul className="flex flex-col gap-1" data-testid="v2-pnl-history">
-          {filteredHistory.length === 0 ? (
+          {historyStatus === "loading" || historyStatus === "idle" ? (
+            <p className={theme.muted} data-testid="v2-pnl-history-loading">
+              Loading…
+            </p>
+          ) : historyStatus === "error" ? (
+            <p className={theme.warn} data-testid="v2-pnl-history-error">
+              History unavailable.
+            </p>
+          ) : filteredHistory.length === 0 ? (
             <p className={theme.muted}>No ledger rows yet.</p>
           ) : (
             filteredHistory.map((row) => (

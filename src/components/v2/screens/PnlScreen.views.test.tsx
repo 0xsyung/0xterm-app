@@ -20,9 +20,11 @@ function renderPnl(opts: {
   summary?: V2PnlSummary;
   costBasis?: V2CostBasisRow[];
   history?: V2PnlHistoryRow[];
+  historyStatus?: "idle" | "loading" | "ok" | "error";
   holdingsCount?: number;
+  holdingsStatus?: "idle" | "loading" | "ok" | "error";
   hasSnapshot?: boolean;
-}) {
+} = {}) {
   const onConnect = vi.fn();
   render(
     <V2Provider>
@@ -38,7 +40,9 @@ function renderPnl(opts: {
         }
         costBasis={opts.costBasis ?? []}
         history={opts.history ?? []}
+        historyStatus={opts.historyStatus ?? "ok"}
         holdingsCount={opts.holdingsCount ?? 0}
+        holdingsStatus={opts.holdingsStatus ?? "ok"}
         hasSnapshot={opts.hasSnapshot ?? false}
         onConnect={onConnect}
       />
@@ -107,6 +111,8 @@ describe("PnlScreen views", () => {
       costBasis: [
         {
           symbol: "ETH",
+          chainId: 1,
+          chainLabel: "Ethereum",
           qty: "1",
           avgCostUsd: 2500,
           markUsd: 3000,
@@ -115,6 +121,8 @@ describe("PnlScreen views", () => {
         },
         {
           symbol: "USDC",
+          chainId: 42161,
+          chainLabel: "Arbitrum One",
           qty: "10",
           avgCostUsd: null,
           markUsd: null,
@@ -125,6 +133,8 @@ describe("PnlScreen views", () => {
     fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
     const basis = screen.getByTestId("v2-pnl-basis");
     expect(basis.textContent).toMatch(/ETH/);
+    expect(basis.textContent).toMatch(/Ethereum/);
+    expect(basis.textContent).toMatch(/Arbitrum One/);
     expect(basis.textContent).toMatch(
       /Basis from on-platform fills and recorded snapshots\./
     );
@@ -166,6 +176,14 @@ describe("PnlScreen views", () => {
     );
   });
 
+  it("failed history source says History unavailable", () => {
+    renderPnl({ holdingsCount: 1, historyStatus: "error" });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history-error").textContent).toBe(
+      "History unavailable."
+    );
+  });
+
   it("Holdings link is present", () => {
     renderPnl({ holdingsCount: 1 });
     fireEvent.click(screen.getByTestId("v2-pnl-to-holdings"));
@@ -193,5 +211,141 @@ describe("PnlScreen views", () => {
     expect(text).not.toMatch(/avg \+/);
     expect(text).not.toMatch(/mark \+/);
     expect(text).toMatch(/\+\$200\.00/);
+  });
+
+  it("while holdings are loading and nothing real is shown, PnL says Loading", () => {
+    renderPnl({ holdingsStatus: "loading" });
+    expect(screen.getByTestId("v2-pnl-loading").textContent).toBe("Loading…");
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+  });
+
+  it("while holdings are idle and nothing real is shown, PnL says Loading", () => {
+    renderPnl({ holdingsStatus: "idle" });
+    expect(screen.getByTestId("v2-pnl-loading").textContent).toBe("Loading…");
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+  });
+
+  it("loading holdings still show history rows when history already returned them", () => {
+    renderPnl({
+      holdingsStatus: "loading",
+      history: [
+        {
+          id: "1",
+          time: "2026-12-15T06:48:59.945Z",
+          type: "in",
+          asset: "HYPE",
+          qty: "1",
+          usd: 10
+        }
+      ]
+    });
+    expect(screen.queryByTestId("v2-pnl-loading")).toBeNull();
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history").textContent).toMatch(/in · HYPE/);
+  });
+
+  it("failed holdings load does not say No PnL history yet and keeps the views", () => {
+    renderPnl({ holdingsStatus: "error" });
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+    expect(screen.getByTestId("v2-pnl-summary")).not.toBeNull();
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    expect(screen.getByTestId("v2-pnl-basis").textContent).toBe(
+      "Holdings unavailable."
+    );
+    expect(screen.queryByText("No cost basis rows yet.")).toBeNull();
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history").textContent).toBe(
+      "No ledger rows yet."
+    );
+  });
+
+  it("failed holdings load leaves History on its own loading and error states", () => {
+    renderPnl({ holdingsStatus: "error", historyStatus: "loading" });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history-loading").textContent).toBe(
+      "Loading…"
+    );
+    cleanup();
+    renderPnl({ holdingsStatus: "error", historyStatus: "error" });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history-error").textContent).toBe(
+      "History unavailable."
+    );
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+  });
+
+  it("successful empty holdings does not claim empty while history is still loading", () => {
+    renderPnl({ holdingsStatus: "ok", historyStatus: "loading" });
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history-loading").textContent).toBe(
+      "Loading…"
+    );
+  });
+
+  it("failed holdings load still lists cost basis rows that exist", () => {
+    renderPnl({
+      holdingsStatus: "error",
+      hasSnapshot: true,
+      costBasis: [
+        {
+          symbol: "ETH",
+          chainLabel: "Ethereum",
+          qty: "1",
+          avgCostUsd: 1800,
+          markUsd: 2000,
+          unrealizedUsd: 200,
+          basisFromSnapshot: true
+        }
+      ]
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    const text = screen.getByTestId("v2-pnl-basis").textContent || "";
+    expect(text).toMatch(/ETH/);
+    expect(text).not.toMatch(/Holdings unavailable\./);
+    expect(text).not.toMatch(/No cost basis rows yet\./);
+  });
+
+  it("while holdings are loading and history exists, empty cost basis says Loading", () => {
+    renderPnl({
+      holdingsStatus: "loading",
+      history: [
+        {
+          id: "1",
+          time: "2026-12-15T06:48:59.945Z",
+          type: "in",
+          asset: "HYPE",
+          qty: "1",
+          usd: 10
+        }
+      ]
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    expect(screen.getByTestId("v2-pnl-basis-loading").textContent).toBe(
+      "Loading…"
+    );
+    expect(screen.queryByText("No cost basis rows yet.")).toBeNull();
+  });
+
+  it("while holdings are idle and history exists, empty cost basis says Loading", () => {
+    renderPnl({
+      holdingsStatus: "idle",
+      history: [
+        {
+          id: "1",
+          time: "2026-12-15T06:48:59.945Z",
+          type: "in",
+          asset: "HYPE",
+          qty: "1",
+          usd: 10
+        }
+      ]
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    expect(screen.getByTestId("v2-pnl-basis-loading").textContent).toBe(
+      "Loading…"
+    );
+    expect(screen.queryByText("No cost basis rows yet.")).toBeNull();
   });
 });

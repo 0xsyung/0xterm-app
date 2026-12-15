@@ -155,6 +155,8 @@ export function deriveCostBasis(
     }
     return {
       symbol: h.symbol,
+      chainId: h.chainId,
+      chainLabel: h.chainLabel,
       qty: h.qty,
       avgCostUsd,
       markUsd,

@@ -9,6 +9,7 @@ import type { Address, PublicClient } from "viem";
 import { base } from "viem/chains";
 import {
   fetchPortfolioHoldings,
+  fetchPortfolioHoldingsReport,
   fetchPortfolioSnapshot,
   fetchPortfolioView,
   fetchTokenBalanceData,
@@ -181,7 +182,7 @@ describe("fetchPortfolioHoldings", () => {
     expect(foo!.change24h).toBeNull();
   });
 
-  it("soft-skips chains whose getClient throws (unconfigured RPC) (#206)", async () => {
+  it("skips chains whose getClient throws (unconfigured RPC) (#206)", async () => {
     const okClient = mockClient({
       getBalance: async () => 2n * 10n ** 18n,
       readContract: async () => 0n
@@ -344,5 +345,22 @@ describe("fetchPortfolioSnapshot", () => {
     const res = await fetchPortfolioSnapshot(USER, oneTokenMap(), d);
     const key = `${base.id}:${TOKEN.toLowerCase()}`;
     expect(res[key]!.price).toBe(5);
+  });
+});
+describe("fetchPortfolioHoldingsReport failures", () => {
+  it("does not invent native balance 0 when getBalance throws; records failedChainIds", async () => {
+    const client = mockClient({
+      getBalance: async () => {
+        throw new Error("rpc down");
+      }
+    });
+    const d = deps({ getClient: () => client });
+    const report = await fetchPortfolioHoldingsReport(USER, {}, undefined, d, "self");
+    expect(report.failedChainIds.length).toBeGreaterThan(0);
+    expect(report.holdings.every((h) => h.type !== "native" || h.chainId !== base.id)).toBe(true);
+    // Other chains may also fail the same mock — none should show balance "0" from a throw
+    for (const h of report.holdings.filter((x) => x.type === "native")) {
+      expect(h.balance).not.toBe("0");
+    }
   });
 });
