@@ -250,9 +250,10 @@ describe("PnlScreen views", () => {
     expect(screen.queryByText("No PnL history yet.")).toBeNull();
     expect(screen.getByTestId("v2-pnl-summary")).not.toBeNull();
     fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
-    expect(screen.getByTestId("v2-pnl-basis").textContent).toMatch(
-      /No cost basis rows yet\./
+    expect(screen.getByTestId("v2-pnl-basis").textContent).toBe(
+      "Holdings unavailable."
     );
+    expect(screen.queryByText("No cost basis rows yet.")).toBeNull();
     fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
     expect(screen.getByTestId("v2-pnl-history").textContent).toBe(
       "No ledger rows yet."
@@ -281,5 +282,28 @@ describe("PnlScreen views", () => {
     expect(screen.getByTestId("v2-pnl-history-loading").textContent).toBe(
       "Loading…"
     );
+  });
+
+  it("failed holdings load still lists cost basis rows that exist", () => {
+    renderPnl({
+      holdingsStatus: "error",
+      hasSnapshot: true,
+      costBasis: [
+        {
+          symbol: "ETH",
+          chainLabel: "Ethereum",
+          qty: "1",
+          avgCostUsd: 1800,
+          markUsd: 2000,
+          unrealizedUsd: 200,
+          basisFromSnapshot: true
+        }
+      ]
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    const text = screen.getByTestId("v2-pnl-basis").textContent || "";
+    expect(text).toMatch(/ETH/);
+    expect(text).not.toMatch(/Holdings unavailable\./);
+    expect(text).not.toMatch(/No cost basis rows yet\./);
   });
 });

@@ -258,7 +258,13 @@ export default function PnlScreen({
       ) : view === "basis" ? (
         <ul className="flex flex-col gap-1" data-testid="v2-pnl-basis">
           {costBasis.length === 0 ? (
-            <p className={theme.muted}>No cost basis rows yet.</p>
+            holdingsStatus === "error" ? (
+              <p className={theme.warn} data-testid="v2-pnl-basis-unavailable">
+                Holdings unavailable.
+              </p>
+            ) : (
+              <p className={theme.muted}>No cost basis rows yet.</p>
+            )
           ) : (
             costBasis.map((row) => (
               <li
