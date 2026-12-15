@@ -6,7 +6,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublicClient } from "viem";
-import { arbitrum, base, mainnet, polygon } from "viem/chains";
+import { arbitrum, base, hyperEvm, mainnet, polygon } from "viem/chains";
+
 
 const MAINNET_USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -429,5 +430,72 @@ describe("getTokenQuoteUsd", () => {
     const res = await getTokenPriceUsd(base, "FAKE6", FAKE6, false, client, fetchMock as unknown as typeof fetch);
     // Without decimal adjust: 1 * 2000 = 2000. With 6 vs 18: 2e-9 → sanitized null (not trillions).
     expect(res).toBeNull();
+  });
+});
+
+describe("quote-side DexScreener price", () => {
+  it("prices HyperEVM HYPE from pairs where WHYPE is the quote token", async () => {
+    const { getNativeQuoteUsd } = await import("./pricing");
+    const WHYPE = "0x5555555555555555555555555555555555555555";
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/")) {
+        return jsonRes([
+          {
+            chainId: "hyperevm",
+            pairAddress: "0xpair",
+            priceUsd: "0.005222",
+            priceNative: "0.00008662",
+            liquidity: { usd: 534403 },
+            priceChange: { h24: -1 },
+            baseToken: {
+              symbol: "PSTR",
+              address: "0xb9cd945141F7D99Fd562a6222AcCDe5043350AD4"
+            },
+            quoteToken: { symbol: "WHYPE", address: WHYPE }
+          }
+        ]);
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const q = await getNativeQuoteUsd(
+      hyperEvm,
+      fetchMock as unknown as typeof fetch
+    );
+    expect(q.priceUsd).toBeGreaterThan(55);
+    expect(q.priceUsd).toBeLessThan(65);
+  });
+
+  it("does not use the base-token USD as the quote-token price", async () => {
+    const { getTokenQuoteUsd } = await import("./pricing");
+    const WHYPE = "0x5555555555555555555555555555555555555555";
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/")) {
+        return jsonRes([
+          {
+            chainId: "hyperevm",
+            pairAddress: "0xpair",
+            priceUsd: "0.005222",
+            priceNative: "0.00008662",
+            liquidity: { usd: 534403 },
+            baseToken: {
+              symbol: "PSTR",
+              address: "0xb9cd945141F7D99Fd562a6222AcCDe5043350AD4"
+            },
+            quoteToken: { symbol: "WHYPE", address: WHYPE }
+          }
+        ]);
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const q = await getTokenQuoteUsd(
+      hyperEvm,
+      "WHYPE",
+      WHYPE,
+      false,
+      mockClient(),
+      fetchMock as unknown as typeof fetch
+    );
+    expect(q.priceUsd).toBeGreaterThan(55);
+    expect(q.priceUsd).toBeLessThan(65);
   });
 });

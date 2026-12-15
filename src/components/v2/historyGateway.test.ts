@@ -58,6 +58,19 @@ describe("historyGateway", () => {
     expect(rows[1]?.usd).toBe(10);
   });
 
+  it("links the Hyperliquid explorer when a fill has a real hash", () => {
+    const hash = "0x957fb2cd520a46a096f9044b0015370201a500b2ed0d657239485e20110e208b";
+    const rows = mapHlFillsToHistory([
+      fill({ tid: 3, hash }),
+      fill({ tid: 4, hash: "0x" + "0".repeat(64) }),
+      fill({ tid: 5, hash: "not-a-hash" })
+    ]);
+    const byId = Object.fromEntries(rows.map((r) => [r.id, r.txUrl]));
+    expect(byId["hl-3"]).toBe("https://app.hyperliquid.xyz/explorer/tx/" + hash);
+    expect(byId["hl-4"]).toBeUndefined();
+    expect(byId["hl-5"]).toBeUndefined();
+  });
+
   it("skips zero-size fills", () => {
     expect(mapHlFillsToHistory([fill({ sz: "0" })])).toHaveLength(0);
   });

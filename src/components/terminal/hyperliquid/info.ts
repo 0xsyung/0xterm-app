@@ -189,6 +189,8 @@ export type HlUserFill = {
   cloid?: string | null;
   crossed?: boolean;
   tid?: number;
+  /** Hyperliquid L1 transaction hash. All-zero means no transaction. */
+  hash?: string;
 };
 
 export async function fetchUserFills(

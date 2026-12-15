@@ -26,6 +26,18 @@ export function setV2HistoryFetcher(next: V2HistoryFetcher | null): void {
   fetcher = next;
 }
 
+
+const HL_EXPLORER_TX = "https://app.hyperliquid.xyz/explorer/tx/";
+
+/** Link a fill only when Hyperliquid returned a real transaction hash. */
+function hlTxLink(hash: string | undefined): { txUrl?: string } {
+  if (!hash) return {};
+  const h = hash.trim().toLowerCase();
+  if (!/^0x[0-9a-f]{64}$/.test(h)) return {};
+  if (/^0x0+$/.test(h)) return {};
+  return { txUrl: HL_EXPLORER_TX + h };
+}
+
 /** Map HL side/dir onto in | out | swap for the History table. */
 export function mapFillType(fill: HlUserFill): string {
   const dir = (fill.dir || "").toLowerCase();
@@ -58,7 +70,7 @@ export function mapHlFillsToHistory(fills: readonly HlUserFill[]): V2PnlHistoryR
       asset: f.coin,
       qty: String(f.sz),
       usd,
-      // HL fills have no public EVM tx hash; omit txUrl rather than invent one.
+      ...hlTxLink(f.hash),
     });
   }
   rows.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));

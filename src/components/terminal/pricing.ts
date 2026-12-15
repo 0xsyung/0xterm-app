@@ -82,6 +82,57 @@ const sanitizeOnchainUsd = (priceUsd: number): number | null => {
   return priceUsd;
 };
 
+/**
+ * USD price of `tokenAddress` from a DexScreener pair.
+ * priceUsd is the base token. When the requested token is the quote token,
+ * derive its USD as priceUsd / priceNative (base priced in the quote token).
+ */
+function usdPriceOfTokenInPair(
+  pair: DexPair,
+  tokenAddress: string
+): number | null {
+  const token = tokenAddress.toLowerCase();
+  const base = pair.baseToken?.address?.toLowerCase();
+  const quoteAddr = pair.quoteToken?.address?.toLowerCase();
+  const priceUsd = parsePriceUsd(pair);
+  if (base === token) {
+    if (priceUsd === null || priceUsd <= 0) return null;
+    return priceUsd;
+  }
+  if (quoteAddr === token && priceUsd !== null && priceUsd > 0) {
+    const priceNative = Number(pair.priceNative);
+    if (!Number.isFinite(priceNative) || priceNative <= 0) return null;
+    return sanitizeOnchainUsd(priceUsd / priceNative);
+  }
+  return null;
+}
+
+function bestQuoteSideUsd(
+  pairs: DexPair[],
+  tokenAddress: string
+): { priceUsd: number; change24h: number | null } | null {
+  let best: DexPair | null = null;
+  let bestPx: number | null = null;
+  let bestLiq = -1;
+  const token = tokenAddress.toLowerCase();
+  for (const pair of pairs) {
+    // Quote-side only. Base-side prices stay on the existing pickDexPair path
+    // so majorGuard rejections are not undone here.
+    if ((pair.quoteToken?.address || "").toLowerCase() !== token) continue;
+    if ((pair.baseToken?.address || "").toLowerCase() === token) continue;
+    const px = usdPriceOfTokenInPair(pair, tokenAddress);
+    if (px == null) continue;
+    const liq = pair.liquidity?.usd ?? 0;
+    if (bestPx == null || liq > bestLiq) {
+      best = pair;
+      bestPx = px;
+      bestLiq = liq;
+    }
+  }
+  if (bestPx == null || best == null) return null;
+  return { priceUsd: bestPx, change24h: parseChange24h(best) };
+}
+
 /** Resolve ERC-20 decimals: COMMON_TOKENS first, then on-chain `decimals()`. */
 async function resolveTokenDecimals(
   chain: Chain,
@@ -283,11 +334,19 @@ export const getNativeQuoteUsd = async (
             preferChains: [slug],
             majorGuard: true
           });
-          const q = picked ? quoteFromPair(picked) : null;
+          const base = picked?.baseToken?.address?.toLowerCase();
+          const q =
+            picked && (!base || base === wrapped.toLowerCase())
+              ? quoteFromPair(picked)
+              : null;
           if (q) {
             quote = q;
             break;
           }
+        }
+        if (quote.priceUsd === null) {
+          const side = bestQuoteSideUsd(pairs, wrapped);
+          if (side) quote = side;
         }
       } catch {
         // fall through to search
@@ -313,6 +372,25 @@ export const getNativeQuoteUsd = async (
           if (q) {
             quote = q;
             break;
+          }
+        }
+        if (quote.priceUsd === null && wrapped && wrapped !== NATIVE_TOKEN_ADDRESS) {
+          for (const qsym of queries) {
+            try {
+              const pairs = normalizeDexPairsForUsdQuotes(
+                await fetchSearchPairs(qsym, fetchImpl)
+              );
+              const onChain = pairs.filter(
+                (p) => (p.chainId || "").toLowerCase() === slug
+              );
+              const side = bestQuoteSideUsd(onChain, wrapped);
+              if (side) {
+                quote = side;
+                break;
+              }
+            } catch {
+              // leave null
+            }
           }
         }
       } catch {
@@ -386,6 +464,8 @@ export const getTokenQuoteUsd = async (
           if (q) return q;
         }
       }
+      const side = bestQuoteSideUsd(pairs, address);
+      if (side) return side;
     } catch {
       // fall through
     }
@@ -397,9 +477,11 @@ export const getTokenQuoteUsd = async (
         if ((p.chainId || "").toLowerCase() !== slug) return false;
         const base = p.baseToken?.address?.toLowerCase();
         const baseSym = (p.baseToken?.symbol || "").toLowerCase();
+        const quoteAddr = p.quoteToken?.address?.toLowerCase();
         return (
           base === address.toLowerCase() ||
-          baseSym === symbol.toLowerCase()
+          baseSym === symbol.toLowerCase() ||
+          quoteAddr === address.toLowerCase()
         );
       });
       if (onChain.length === 0) {
@@ -419,6 +501,8 @@ export const getTokenQuoteUsd = async (
           }
         }
       }
+      const side = bestQuoteSideUsd(onChain, address);
+      if (side) return side;
     } catch {
       // fall through to on-chain
     }
