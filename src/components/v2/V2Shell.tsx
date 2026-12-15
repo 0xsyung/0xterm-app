@@ -225,6 +225,7 @@ function V2ShellInner() {
             history={history}
             historyStatus={historyStatus}
             holdingsCount={holdings.length}
+            holdingsStatus={holdingsStatus}
             hasSnapshot={hasSnapshot}
             onConnect={onWalletOpen}
           />

@@ -11,6 +11,7 @@ import type { ThemeConfig } from "@/components/terminal/types";
 import { BTN_TOUCH, btnClass } from "@/components/terminal/ui/buttonClasses";
 import { V2_PNL_PERIODS, type V2PnlPeriod } from "../nav";
 import { useV2 } from "../V2Context";
+import type { V2HoldingsStatus } from "./HoldingsScreen";
 import {
   filterHistoryByPeriod,
   isPnlGloballyEmpty
@@ -75,6 +76,7 @@ export default function PnlScreen({
   history,
   historyStatus = "ok",
   holdingsCount = 0,
+  holdingsStatus = "ok",
   hasSnapshot = false,
   onConnect
 }: {
@@ -85,6 +87,7 @@ export default function PnlScreen({
   history: V2PnlHistoryRow[];
   historyStatus?: V2HistoryStatus;
   holdingsCount?: number;
+  holdingsStatus?: V2HoldingsStatus;
   hasSnapshot?: boolean;
   onConnect: () => void;
 }) {
@@ -97,8 +100,15 @@ export default function PnlScreen({
     [history, period]
   );
 
+  const hasReal =
+    holdingsCount > 0 || hasSnapshot || history.length > 0;
+  const holdingsPending =
+    holdingsStatus === "loading" || holdingsStatus === "idle";
+
   const empty = useMemo(
     () =>
+      holdingsStatus === "ok" &&
+      historyStatus === "ok" &&
       isPnlGloballyEmpty(
         holdingsCount,
         hasSnapshot
@@ -106,8 +116,10 @@ export default function PnlScreen({
           : null,
         history.length
       ),
-    [holdingsCount, hasSnapshot, history.length]
+    [holdingsStatus, historyStatus, holdingsCount, hasSnapshot, history.length]
   );
+
+  const showLoading = holdingsPending && !hasReal;
 
   if (!isConnected) {
     return (
@@ -205,7 +217,11 @@ export default function PnlScreen({
         ))}
       </div>
 
-      {empty ? (
+      {showLoading ? (
+        <p className={theme.muted} data-testid="v2-pnl-loading">
+          Loading…
+        </p>
+      ) : empty ? (
         <p className={theme.muted} data-testid="v2-pnl-empty">
           No PnL history yet.
         </p>

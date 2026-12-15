@@ -22,6 +22,7 @@ function renderPnl(opts: {
   history?: V2PnlHistoryRow[];
   historyStatus?: "idle" | "loading" | "ok" | "error";
   holdingsCount?: number;
+  holdingsStatus?: "idle" | "loading" | "ok" | "error";
   hasSnapshot?: boolean;
 } = {}) {
   const onConnect = vi.fn();
@@ -41,6 +42,7 @@ function renderPnl(opts: {
         history={opts.history ?? []}
         historyStatus={opts.historyStatus ?? "ok"}
         holdingsCount={opts.holdingsCount ?? 0}
+        holdingsStatus={opts.holdingsStatus ?? "ok"}
         hasSnapshot={opts.hasSnapshot ?? false}
         onConnect={onConnect}
       />
@@ -209,5 +211,75 @@ describe("PnlScreen views", () => {
     expect(text).not.toMatch(/avg \+/);
     expect(text).not.toMatch(/mark \+/);
     expect(text).toMatch(/\+\$200\.00/);
+  });
+
+  it("while holdings are loading and nothing real is shown, PnL says Loading", () => {
+    renderPnl({ holdingsStatus: "loading" });
+    expect(screen.getByTestId("v2-pnl-loading").textContent).toBe("Loading…");
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+  });
+
+  it("while holdings are idle and nothing real is shown, PnL says Loading", () => {
+    renderPnl({ holdingsStatus: "idle" });
+    expect(screen.getByTestId("v2-pnl-loading").textContent).toBe("Loading…");
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+  });
+
+  it("loading holdings still show history rows when history already returned them", () => {
+    renderPnl({
+      holdingsStatus: "loading",
+      history: [
+        {
+          id: "1",
+          time: "2026-12-15T06:48:59.945Z",
+          type: "in",
+          asset: "HYPE",
+          qty: "1",
+          usd: 10
+        }
+      ]
+    });
+    expect(screen.queryByTestId("v2-pnl-loading")).toBeNull();
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history").textContent).toMatch(/in · HYPE/);
+  });
+
+  it("failed holdings load does not say No PnL history yet and keeps the views", () => {
+    renderPnl({ holdingsStatus: "error" });
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+    expect(screen.getByTestId("v2-pnl-summary")).not.toBeNull();
+    fireEvent.click(screen.getByTestId("v2-pnl-view-basis"));
+    expect(screen.getByTestId("v2-pnl-basis").textContent).toMatch(
+      /No cost basis rows yet\./
+    );
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history").textContent).toBe(
+      "No ledger rows yet."
+    );
+  });
+
+  it("failed holdings load leaves History on its own loading and error states", () => {
+    renderPnl({ holdingsStatus: "error", historyStatus: "loading" });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history-loading").textContent).toBe(
+      "Loading…"
+    );
+    cleanup();
+    renderPnl({ holdingsStatus: "error", historyStatus: "error" });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history-error").textContent).toBe(
+      "History unavailable."
+    );
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+  });
+
+  it("successful empty holdings does not claim empty while history is still loading", () => {
+    renderPnl({ holdingsStatus: "ok", historyStatus: "loading" });
+    expect(screen.queryByText("No PnL history yet.")).toBeNull();
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history-loading").textContent).toBe(
+      "Loading…"
+    );
   });
 });
