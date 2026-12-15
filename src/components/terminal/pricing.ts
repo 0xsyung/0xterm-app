@@ -46,17 +46,21 @@ export type TokenQuoteUsd = {
 
 /** Map exotic stable tickers (USD₮0) onto USDT so pickDexPair accepts them. */
 function normalizeDexPairsForUsdQuotes(pairs: DexPair[]): DexPair[] {
-  return pairs.map((p) => {
-    const raw = p.quoteToken?.symbol;
-    if (!raw) return p;
-    const cleaned = raw.replace(/[^\w./]/g, "");
-    if (/^USD₮?0$/i.test(raw) || /^USDT0$/i.test(cleaned)) {
+  return pairs.map((pair) => {
+    const raw = pair.quoteToken?.symbol;
+    if (!raw) return pair;
+    // Strip non-ASCII currency glyphs (e.g. USD₮0 → USDT0) then match.
+    const cleaned = Array.from(raw)
+      .map((ch) => (ch.charCodeAt(0) < 128 ? ch : ""))
+      .join("")
+      .toUpperCase();
+    if (cleaned === "USDT0" || cleaned === "USD0") {
       return {
-        ...p,
-        quoteToken: { ...p.quoteToken, symbol: "USDT" }
+        ...pair,
+        quoteToken: { ...pair.quoteToken, symbol: "USDT" }
       };
     }
-    return p;
+    return pair;
   });
 }
 

@@ -4,22 +4,26 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const reportMock = vi.fn();
-const getPublicClientMock = vi.fn(() => ({}));
+type Report = {
+  holdings: unknown[];
+  failedChainIds: number[];
+};
+
+const reportMock = vi.fn<(...args: unknown[]) => Promise<Report>>();
+const getPublicClientMock = vi.fn<() => object | null>(() => ({}));
 
 vi.mock("@/components/terminal/portfolio", () => ({
-  fetchPortfolioHoldingsReport: (...args: unknown[]) => {
-    // Invoke getClient from deps the same way production does, so null-client is covered.
-    const deps = args[3] as { getClient: (c: { id: number; name: string }) => unknown };
-    if (deps?.getClient) {
-      deps.getClient({ id: 1, name: "Ethereum" });
-    }
-    return reportMock(...args);
+  fetchPortfolioHoldingsReport: (a: unknown, b: unknown, c: unknown, deps: {
+    getClient: (chain: { id: number; name: string }) => unknown;
+  }, e?: unknown) => {
+    // Exercise getClient so a missing public client is covered.
+    deps.getClient({ id: 1, name: "Ethereum" });
+    return reportMock(a, b, c, deps, e);
   }
 }));
 
 vi.mock("wagmi/actions", () => ({
-  getPublicClient: (...args: unknown[]) => getPublicClientMock(...args)
+  getPublicClient: () => getPublicClientMock()
 }));
 
 vi.mock("./holdings", () => ({
@@ -37,6 +41,8 @@ vi.mock("./holdings", () => ({
 
 import { fetchV2Holdings } from "./fetchV2Holdings";
 
+const ADDR = "0x1111111111111111111111111111111111111111" as const;
+
 describe("fetchV2Holdings", () => {
   beforeEach(() => {
     reportMock.mockReset();
@@ -46,24 +52,10 @@ describe("fetchV2Holdings", () => {
 
   it("returns mapped rows when no V2 chain failed", async () => {
     reportMock.mockResolvedValue({
-      holdings: [
-        {
-          symbol: "ETH",
-          balance: "1",
-          chainId: 1,
-          chainName: "Ethereum",
-          type: "native",
-          priceUsd: 1,
-          valueUsd: 1,
-          change24h: null
-        }
-      ],
+      holdings: [{ symbol: "ETH" }],
       failedChainIds: []
     });
-    const rows = await fetchV2Holdings(
-      "0x1111111111111111111111111111111111111111",
-      {} as never
-    );
+    const rows = await fetchV2Holdings(ADDR, {} as never);
     expect(rows[0]?.symbol).toBe("ETH");
     expect(reportMock).toHaveBeenCalledTimes(1);
   });
@@ -72,9 +64,9 @@ describe("fetchV2Holdings", () => {
     reportMock
       .mockResolvedValueOnce({ holdings: [], failedChainIds: [1] })
       .mockResolvedValueOnce({ holdings: [], failedChainIds: [1] });
-    await expect(
-      fetchV2Holdings("0x1111111111111111111111111111111111111111", {} as never)
-    ).rejects.toThrow(/Holdings balance read failed/);
+    await expect(fetchV2Holdings(ADDR, {} as never)).rejects.toThrow(
+      /Holdings balance read failed/
+    );
     expect(reportMock).toHaveBeenCalledTimes(2);
   });
 
@@ -82,36 +74,18 @@ describe("fetchV2Holdings", () => {
     reportMock
       .mockResolvedValueOnce({ holdings: [], failedChainIds: [1] })
       .mockResolvedValueOnce({
-        holdings: [
-          {
-            symbol: "ETH",
-            balance: "1",
-            chainId: 1,
-            chainName: "Ethereum",
-            type: "native",
-            priceUsd: 1,
-            valueUsd: 1,
-            change24h: null
-          }
-        ],
+        holdings: [{ symbol: "ETH" }],
         failedChainIds: []
       });
-    const rows = await fetchV2Holdings(
-      "0x1111111111111111111111111111111111111111",
-      {} as never
-    );
+    const rows = await fetchV2Holdings(ADDR, {} as never);
     expect(rows).toHaveLength(1);
     expect(reportMock).toHaveBeenCalledTimes(2);
   });
 
   it("throws when no public client is configured for the chain", async () => {
-    getPublicClientMock.mockReturnValue(undefined);
-    reportMock.mockImplementation(() => {
-      throw new Error("should not be reached if getClient throws first");
-    });
-    // getClient is invoked inside our mock of fetchPortfolioHoldingsReport
-    await expect(
-      fetchV2Holdings("0x1111111111111111111111111111111111111111", {} as never)
-    ).rejects.toThrow(/No public client configured/);
+    getPublicClientMock.mockReturnValue(null);
+    await expect(fetchV2Holdings(ADDR, {} as never)).rejects.toThrow(
+      /No public client configured/
+    );
   });
 });
