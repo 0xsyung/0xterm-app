@@ -7,29 +7,50 @@
 import type { Address, Chain, PublicClient } from "viem";
 import type { Config } from "wagmi";
 import { getPublicClient } from "wagmi/actions";
-import { fetchPortfolioHoldings } from "@/components/terminal/portfolio";
+import { fetchPortfolioHoldingsReport } from "@/components/terminal/portfolio";
 import { mapPortfolioHoldingsToV2 } from "./holdings";
+import { V2_MAINNET_IDS } from "./networks";
 import type { V2HoldingRow } from "./screens/HoldingsScreen";
 
-/** Reuse the terminal portfolio fetcher; custom tokens stay out of scope day-one. */
+function portfolioDeps(config: Config) {
+  return {
+    getClient: (chain: Chain) => {
+      const client = getPublicClient(config, { chainId: chain.id });
+      if (!client) {
+        throw new Error(`No public client configured for ${chain.name}`);
+      }
+      return client as PublicClient;
+    }
+  };
+}
+
+/**
+ * Reuse the terminal portfolio fetcher; custom tokens stay out of scope day-one.
+ * A failed balance read on a V2 mainnet must not look like a successful empty
+ * or partial wallet — retry once, then throw so the shell can show unavailable.
+ */
 export async function fetchV2Holdings(
   userAddress: Address,
   config: Config
 ): Promise<V2HoldingRow[]> {
-  const rows = await fetchPortfolioHoldings(
-    userAddress,
-    {},
-    undefined,
-    {
-      getClient: (chain: Chain) => {
-        const client = getPublicClient(config, { chainId: chain.id });
-        if (!client) {
-          throw new Error(`No public client configured for ${chain.name}`);
-        }
-        return client as PublicClient;
-      }
-    },
-    "self"
-  );
-  return mapPortfolioHoldingsToV2(rows);
+  const deps = portfolioDeps(config);
+  const run = () =>
+    fetchPortfolioHoldingsReport(userAddress, {}, undefined, deps, "self");
+
+  let report = await run();
+  const v2Failed = () =>
+    report.failedChainIds.some((id) =>
+      (V2_MAINNET_IDS as readonly number[]).includes(id)
+    );
+
+  if (v2Failed()) {
+    report = await run();
+  }
+  if (v2Failed()) {
+    const ids = report.failedChainIds
+      .filter((id) => (V2_MAINNET_IDS as readonly number[]).includes(id))
+      .join(",");
+    throw new Error(`Holdings balance read failed for chain(s): ${ids}`);
+  }
+  return mapPortfolioHoldingsToV2(report.holdings);
 }

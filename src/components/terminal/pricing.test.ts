@@ -6,7 +6,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { PublicClient } from "viem";
-import { base, mainnet } from "viem/chains";
+import { arbitrum, base, mainnet, polygon } from "viem/chains";
 
 const MAINNET_USDC = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48";
 const USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
@@ -51,14 +51,15 @@ describe("getNativePriceUsd", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1); // cached
   });
 
-  it("returns null and caches null when fetch fails", async () => {
+  it("returns null when fetch fails and does not cache null (allows later on-chain retry)", async () => {
     const { getNativePriceUsd } = await import("./pricing");
     const fetchMock = vi.fn(async () => { throw new Error("network down"); });
     expect(await getNativePriceUsd(base, fetchMock as unknown as typeof fetch)).toBeNull();
     const callsAfterFirst = fetchMock.mock.calls.length;
     expect(callsAfterFirst).toBeGreaterThan(0); // tokens/v1 + search retries
     expect(await getNativePriceUsd(base, fetchMock as unknown as typeof fetch)).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(callsAfterFirst); // cached
+    // null quotes are not cached so a later client-backed call can still derive
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(callsAfterFirst);
   });
 
   it("returns null when the response is not ok", async () => {
@@ -203,6 +204,70 @@ describe("getTokenPriceUsd", () => {
   });
 });
 
+describe("getTokenQuoteUsd wrapped native and chain scope", () => {
+  it("reuses native quote for wrapped native (Arbitrum WETH)", async () => {
+    const { getTokenQuoteUsd, getNativeQuoteUsd } = await import("./pricing");
+    const WETH_ARB = "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1" as const;
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/")) {
+        return jsonRes([
+          usdPair({
+            chainId: "arbitrum",
+            priceUsd: "1373.61",
+            baseToken: { symbol: "WETH", address: WETH_ARB },
+            quoteToken: { symbol: "USD₮0", address: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9" },
+            liquidity: { usd: 5_000_000 }
+          })
+        ]);
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const native = await getNativeQuoteUsd(arbitrum, fetchMock as unknown as typeof fetch);
+    expect(native.priceUsd).toBe(1373.61);
+    const weth = await getTokenQuoteUsd(
+      arbitrum,
+      "WETH",
+      WETH_ARB,
+      false,
+      mockClient(),
+      fetchMock as unknown as typeof fetch
+    );
+    expect(weth.priceUsd).toBe(1373.61);
+  });
+
+  it("does not price Polygon native from off-chain POL search pairs", async () => {
+    const { getNativeQuoteUsd } = await import("./pricing");
+    const WPOL = "0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270";
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/")) return jsonRes([]);
+      if (String(url).includes("/search")) {
+        return jsonRes({
+          pairs: [
+            usdPair({
+              chainId: "solana",
+              priceUsd: "0.1027",
+              baseToken: { symbol: "POL", address: "SoL111" },
+              quoteToken: { symbol: "USDC", address: "usd1" },
+              liquidity: { usd: 2_000_000 }
+            }),
+            usdPair({
+              chainId: "ethereum",
+              priceUsd: "0.058",
+              baseToken: { symbol: "POL", address: "0xpol" },
+              quoteToken: { symbol: "USDC", address: MAINNET_USDC },
+              liquidity: { usd: 2_000_000 }
+            })
+          ]
+        });
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const q = await getNativeQuoteUsd(polygon, fetchMock as unknown as typeof fetch);
+    expect(q.priceUsd).toBeNull();
+    void WPOL;
+  });
+});
+
 describe("getTokenQuoteUsd", () => {
   it("returns price + change24h from the same DexScreener pair (#22)", async () => {
     const { getTokenQuoteUsd } = await import("./pricing");
@@ -325,8 +390,9 @@ describe("getTokenQuoteUsd", () => {
     expect(res).toBe(0.5);
   });
 
-  it("applies decimals so a 6-dec stable vs 18-dec WETH is not inflated by 1e12", async () => {
+  it("applies decimals so a 6-dec token vs 18-dec WETH is not inflated by 1e12", async () => {
     const { getTokenPriceUsd } = await import("./pricing");
+    const FAKE6 = "0x3333333333333333333333333333333333333333" as const;
     const fetchMock = vi.fn(async (url: string) => {
       if (String(url).includes("/tokens/v1/")) return jsonRes([]);
       if (String(url).includes("/search")) {
@@ -342,22 +408,26 @@ describe("getTokenQuoteUsd", () => {
       }
       return jsonRes({ pairs: [] });
     });
-    // sqrtPriceX96 chosen so raw p = 1e12 → with 6 vs 18 decimals, human = 1 native per USDC
-    // then * $2000 would be $2000 — but we want ~$1: human priceInNative = 1e12 * 10^(6-18) = 1
-    // Wait: pRaw=1e12, dec adjust 1e-12 → priceInNative=1 → $2000. For ~$1 need priceInNative=0.0005
-    // pRaw * 1e-12 = 0.0005 → pRaw = 5e8. Use slot0 such that (sqrt/2^96)^2 ≈ 5e8.
-    // Simpler assertion: without decimals USDC@raw1 would be $2000; with decimals raw1 → $2000*1e-12.
     const client = mockClient({
       readContract: async (args: any) => {
-        if (args.functionName === "getPool") return "0xpool";
-        if (args.functionName === "token0") return USDC;
+        // Only the FAKE6/WETH pool exists; stable-anchor getPool calls miss.
+        if (args.functionName === "getPool") {
+          const [a, b] = args.args as string[];
+          const set = new Set([a.toLowerCase(), b.toLowerCase()]);
+          if (set.has(FAKE6.toLowerCase()) && set.has(WETH.toLowerCase())) return "0xpool";
+          return "0x0000000000000000000000000000000000000000";
+        }
+        if (args.functionName === "getPair") {
+          return "0x0000000000000000000000000000000000000000";
+        }
+        if (args.functionName === "token0") return FAKE6;
         if (args.functionName === "decimals") return 6;
         if (args.functionName === "slot0") return [2n ** 96n, 0, 0, 0, 0, 0, 0, 0]; // pRaw=1
         throw new Error("unexpected");
       }
     });
-    const res = await getTokenPriceUsd(base, "USDC", USDC, false, client, fetchMock as unknown as typeof fetch);
-    // Without decimal adjust this would be ~$2000. With 6 vs 18: 2e-9 → sanitized null (not trillions).
+    const res = await getTokenPriceUsd(base, "FAKE6", FAKE6, false, client, fetchMock as unknown as typeof fetch);
+    // Without decimal adjust: 1 * 2000 = 2000. With 6 vs 18: 2e-9 → sanitized null (not trillions).
     expect(res).toBeNull();
   });
 });

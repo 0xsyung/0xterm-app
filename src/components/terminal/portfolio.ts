@@ -62,20 +62,27 @@ export const fetchTokenBalanceData = async (
 // Reusable holdings builder for `portfolio` (and pinned-portfolio refresh).
 // Reads native + registered (COMMON_TOKENS + custom) token balances across
 // all chains, pricing via getTokenQuoteUsd (USD + 24h change, #22).
-export const fetchPortfolioHoldings = async (
+export type PortfolioHoldingsReport = {
+  holdings: PortfolioHolding[];
+  /** Chains where a balance read failed (not a confirmed zero). */
+  failedChainIds: number[];
+};
+
+export const fetchPortfolioHoldingsReport = async (
   userAddress: Address,
   customTokens: CustomTokensMap,
   filterType: string | undefined,
   deps: FetchPortfolioDeps,
   account?: "self" | string
-): Promise<PortfolioHolding[]> => {
+): Promise<PortfolioHoldingsReport> => {
   const { getClient, fetchImpl = fetch } = deps;
   const holdings: PortfolioHolding[] = [];
+  const failedChainIds = new Set<number>();
 
   for (const chain of SUPPORTED_CHAINS) {
-    // Soft-skip chains with no API-key RPC (getClient throws) or other
-    // setup failures — BALANCE only hits the active chain; PORTFOLIO must
+    // Skip chains with no configured RPC (getClient throws). PORTFOLIO must
     // not hard-fail the whole view when one sibling chain is unconfigured (#206).
+    // V2 treats failedChainIds separately when a configured chain's reads fail.
     let client: PublicClient;
     try {
       client = getClient(chain);
@@ -83,11 +90,13 @@ export const fetchPortfolioHoldings = async (
       continue;
     }
 
-    let nativeBal = 0n;
+    let nativeBal: bigint | null = null;
     try {
       nativeBal = await client.getBalance({ address: userAddress });
     } catch {
-      nativeBal = 0n;
+      // Failed read — not a confirmed zero. Do not invent balance 0.
+      failedChainIds.add(chain.id);
+      nativeBal = null;
     }
 
     let nativeQuote: { priceUsd: number | null; change24h: number | null } = {
@@ -104,14 +113,14 @@ export const fetchPortfolioHoldings = async (
         fetchImpl
       );
     } catch {
-      // pricing soft-fail — still surface the native row
+      // pricing miss — still surface the native row when balance is known
     }
     const nativePrice = nativeQuote.priceUsd;
-    const nativeBalance = formatEther(nativeBal);
-    const nativeValue =
-      nativePrice !== null ? nativePrice * parseFloat(nativeBalance) : null;
 
-    if (filterType !== "erc20") {
+    if (filterType !== "erc20" && nativeBal != null) {
+      const nativeBalance = formatEther(nativeBal);
+      const nativeValue =
+        nativePrice !== null ? nativePrice * parseFloat(nativeBalance) : null;
       holdings.push({
         chainName: chain.name,
         chainId: chain.id,
@@ -174,12 +183,30 @@ export const fetchPortfolioHoldings = async (
           account
         });
       } catch {
-        // skip tokens that fail to read (e.g. non-ERC20 or wrong chain)
+        // Skip tokens that fail to read (e.g. non-ERC20). Confirmed-zero
+        // balances are handled above; this catch is not a zero.
       }
     }
   }
 
-  return holdings;
+  return { holdings, failedChainIds: [...failedChainIds] };
+};
+
+export const fetchPortfolioHoldings = async (
+  userAddress: Address,
+  customTokens: CustomTokensMap,
+  filterType: string | undefined,
+  deps: FetchPortfolioDeps,
+  account?: "self" | string
+): Promise<PortfolioHolding[]> => {
+  const report = await fetchPortfolioHoldingsReport(
+    userAddress,
+    customTokens,
+    filterType,
+    deps,
+    account
+  );
+  return report.holdings;
 };
 
 // Snapshot variant of fetchPortfolioHoldings: builds an address-keyed map so
@@ -193,7 +220,7 @@ export const fetchPortfolioSnapshot = async (
   const holdings: Record<string, SnapshotHolding> = {};
 
   for (const chain of SUPPORTED_CHAINS) {
-    // Soft-skip unconfigured RPCs — same as fetchPortfolioHoldings (#206).
+    // Skip unconfigured RPCs — same as fetchPortfolioHoldings (#206).
     let client: PublicClient;
     try {
       client = getClient(chain);
@@ -201,11 +228,11 @@ export const fetchPortfolioSnapshot = async (
       continue;
     }
 
-    let nativeBal = 0n;
+    let nativeBal: bigint | null = null;
     try {
       nativeBal = await client.getBalance({ address: userAddress });
     } catch {
-      nativeBal = 0n;
+      nativeBal = null;
     }
     let nativePrice: number | null = null;
     try {
@@ -220,10 +247,12 @@ export const fetchPortfolioSnapshot = async (
     } catch {
       nativePrice = null;
     }
-    holdings[`${chain.id}:${chain.nativeCurrency.symbol}`] = {
-      price: nativePrice,
-      balance: formatEther(nativeBal)
-    };
+    if (nativeBal != null) {
+      holdings[`${chain.id}:${chain.nativeCurrency.symbol}`] = {
+        price: nativePrice,
+        balance: formatEther(nativeBal)
+      };
+    }
 
     const customList = customTokens[chain.id] || [];
     const commonMap = COMMON_TOKENS[chain.id] || {};

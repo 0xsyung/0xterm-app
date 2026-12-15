@@ -22,7 +22,8 @@ import {
   fetchTokensV1,
   parseChange24h,
   parsePriceUsd,
-  pickDexPair
+  pickDexPair,
+  type DexPair
 } from "./dexscreener";
 
 const tokenMetaAbi = parseAbi([
@@ -42,6 +43,22 @@ export type TokenQuoteUsd = {
   /** 24h % from the same DexScreener pair — null when absent (#22). */
   change24h: number | null;
 };
+
+/** Map exotic stable tickers (USD₮0) onto USDT so pickDexPair accepts them. */
+function normalizeDexPairsForUsdQuotes(pairs: DexPair[]): DexPair[] {
+  return pairs.map((p) => {
+    const raw = p.quoteToken?.symbol;
+    if (!raw) return p;
+    const cleaned = raw.replace(/[^\w./]/g, "");
+    if (/^USD₮?0$/i.test(raw) || /^USDT0$/i.test(cleaned)) {
+      return {
+        ...p,
+        quoteToken: { ...p.quoteToken, symbol: "USDT" }
+      };
+    }
+    return p;
+  });
+}
 
 const quoteFromPair = (picked: { priceUsd?: string | number | null }): {
   priceUsd: number | null;
@@ -92,65 +109,233 @@ async function resolveTokenDecimals(
  * Native USD via tokens/v1 on wrapped native (hardened — no search pairs[0]).
  * Falls back to search + pickDexPair when tokens/v1 misses.
  */
+
+const STABLE_SYMBOLS = new Set(["USDC", "USDC.E", "USDT", "DAI"]);
+
+function stableAnchorsOnChain(chain: Chain): { address: Address; decimals: number }[] {
+  const common = COMMON_TOKENS[chain.id] || {};
+  const out: { address: Address; decimals: number }[] = [];
+  for (const info of Object.values(common)) {
+    if (STABLE_SYMBOLS.has(info.symbol)) {
+      out.push({ address: info.address as Address, decimals: info.decimals });
+    }
+  }
+  return out;
+}
+
+/**
+ * Price wrapped native in USD via a liquid pool against a $1 stable.
+ * Returns null when no pool is available — never invents a figure.
+ */
+async function quoteWrappedNativeViaStable(
+  chain: Chain,
+  client: PublicClient
+): Promise<number | null> {
+  const wrapped = WRAPPED_NATIVE[chain.id];
+  if (!wrapped || wrapped === NATIVE_TOKEN_ADDRESS) return null;
+  const dexes = DEX_REGISTRY[chain.id] || [];
+  if (dexes.length === 0) return null;
+  for (const stable of stableAnchorsOnChain(chain)) {
+    const px = await quoteTokenVsAnchorUsd(
+      client,
+      wrapped as Address,
+      18,
+      stable.address,
+      stable.decimals,
+      1,
+      dexes
+    );
+    if (px != null) return px;
+  }
+  return null;
+}
+
+/** Human USD price of `token` given an anchor with known USD. */
+async function quoteTokenVsAnchorUsd(
+  client: PublicClient,
+  token: Address,
+  tokenDecimals: number,
+  anchor: Address,
+  anchorDecimals: number,
+  anchorUsd: number,
+  dexes: { type: string; factory: Address }[]
+): Promise<number | null> {
+  for (const dex of dexes) {
+    if (dex.type === "V3") {
+      for (const feeTier of [500, 3000, 10000]) {
+        try {
+          const pool = (await client.readContract({
+            address: dex.factory,
+            abi: uniV3FactoryAbi,
+            functionName: "getPool",
+            args: [token, anchor, feeTier]
+          })) as Address;
+          if (!pool || pool === NATIVE_TOKEN_ADDRESS) continue;
+          const [token0, slot0] = await Promise.all([
+            client.readContract({
+              address: pool,
+              abi: tokenMetaAbi,
+              functionName: "token0"
+            }),
+            client.readContract({
+              address: pool,
+              abi: uniV3PoolAbi,
+              functionName: "slot0"
+            })
+          ]);
+          const sqrtPrice = Number(slot0[0] as bigint) / 2 ** 96;
+          if (!Number.isFinite(sqrtPrice) || sqrtPrice <= 0) continue;
+          const pRaw = Math.pow(sqrtPrice, 2);
+          if (!Number.isFinite(pRaw) || pRaw <= 0) continue;
+          const isToken0 =
+            (token0 as string).toLowerCase() === token.toLowerCase();
+          const dec0 = isToken0 ? tokenDecimals : anchorDecimals;
+          const dec1 = isToken0 ? anchorDecimals : tokenDecimals;
+          const priceToken0InToken1 = pRaw * Math.pow(10, dec0 - dec1);
+          const priceInAnchor = isToken0
+            ? priceToken0InToken1
+            : 1 / priceToken0InToken1;
+          if (!Number.isFinite(priceInAnchor) || priceInAnchor <= 0) continue;
+          return sanitizeOnchainUsd(priceInAnchor * anchorUsd);
+        } catch {
+          continue;
+        }
+      }
+    } else if (dex.type === "V2") {
+      try {
+        const pair = (await client.readContract({
+          address: dex.factory,
+          abi: uniV2FactoryAbi,
+          functionName: "getPair",
+          args: [token, anchor]
+        })) as Address;
+        if (!pair || pair === NATIVE_TOKEN_ADDRESS) continue;
+        const [token0, reserves] = await Promise.all([
+          client.readContract({
+            address: pair,
+            abi: tokenMetaAbi,
+            functionName: "token0"
+          }),
+          client.readContract({
+            address: pair,
+            abi: uniV2PairAbi,
+            functionName: "getReserves"
+          })
+        ]);
+        const isToken0 =
+          (token0 as string).toLowerCase() === token.toLowerCase();
+        const reserveToken = isToken0 ? reserves[0] : reserves[1];
+        const reserveAnchor = isToken0 ? reserves[1] : reserves[0];
+        if (reserveToken === 0n || reserveAnchor === 0n) continue;
+        const priceInAnchor =
+          (Number(reserveAnchor) / Number(reserveToken)) *
+          Math.pow(10, tokenDecimals - anchorDecimals);
+        if (!Number.isFinite(priceInAnchor) || priceInAnchor <= 0) continue;
+        return sanitizeOnchainUsd(priceInAnchor * anchorUsd);
+      } catch {
+        continue;
+      }
+    }
+  }
+  return null;
+}
+
 export const getNativeQuoteUsd = async (
   chain: Chain,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  client?: PublicClient
 ): Promise<TokenQuoteUsd> => {
-  if (chain.id in nativePriceCache) {
-    const cached = nativePriceCache[chain.id];
-    return { priceUsd: cached, change24h: null };
+  if (
+    chain.id in nativePriceCache &&
+    nativePriceCache[chain.id] != null
+  ) {
+    return { priceUsd: nativePriceCache[chain.id], change24h: null };
   }
   const slug = DEXSCREENER_CHAIN[chain.id];
   let quote: TokenQuoteUsd = { priceUsd: null, change24h: null };
   if (slug) {
     const wrapped = WRAPPED_NATIVE[chain.id];
+    const nativeSym = chain.nativeCurrency.symbol;
+    // Wrapped ticker when it differs (POL → WPOL) — tokens/v1 is address-keyed
+    // but pickDexPair still filters by symbol.
+    const wrappedSym =
+      wrapped && wrapped !== NATIVE_TOKEN_ADDRESS
+        ? nativeSym === "POL"
+          ? "WPOL"
+          : nativeSym === "ETH"
+            ? "WETH"
+            : nativeSym === "HYPE"
+              ? "WHYPE"
+              : `W${nativeSym}`
+        : null;
+
     if (wrapped && wrapped !== NATIVE_TOKEN_ADDRESS) {
       try {
-        const pairs = await fetchTokensV1(slug, [wrapped], fetchImpl);
-        const picked = pickDexPair(pairs, {
-          symbol: chain.nativeCurrency.symbol,
-          allowDai: true,
-          preferChains: [slug],
-          majorGuard: true
-        });
-        const q = picked ? quoteFromPair(picked) : null;
-        if (q) quote = q;
+        const pairs = normalizeDexPairsForUsdQuotes(await fetchTokensV1(slug, [wrapped], fetchImpl));
+        for (const sym of [nativeSym, wrappedSym].filter(Boolean) as string[]) {
+          const picked = pickDexPair(pairs, {
+            symbol: sym,
+            allowDai: true,
+            preferChains: [slug],
+            majorGuard: true
+          });
+          const q = picked ? quoteFromPair(picked) : null;
+          if (q) {
+            quote = q;
+            break;
+          }
+        }
       } catch {
         // fall through to search
       }
     }
     if (quote.priceUsd === null) {
       try {
-        const pairs = await fetchSearchPairs(
-          chain.nativeCurrency.symbol,
-          fetchImpl
-        );
-        const onChain = pairs.filter(
-          (p) => (p.chainId || "").toLowerCase() === slug
-        );
-        const picked = pickDexPair(onChain.length ? onChain : pairs, {
-          symbol: chain.nativeCurrency.symbol,
-          allowDai: false,
-          preferChains: [slug],
-          majorGuard: true
-        });
-        const q = picked ? quoteFromPair(picked) : null;
-        if (q) quote = q;
+        const queries = [nativeSym, wrappedSym].filter(Boolean) as string[];
+        for (const qsym of queries) {
+          const pairs = normalizeDexPairsForUsdQuotes(await fetchSearchPairs(qsym, fetchImpl));
+          // Stay on this chain only — never pick Solana/Ethereum stand-ins for POL.
+          const onChain = pairs.filter(
+            (p) => (p.chainId || "").toLowerCase() === slug
+          );
+          if (onChain.length === 0) continue;
+          const picked = pickDexPair(onChain, {
+            symbol: qsym,
+            allowDai: false,
+            preferChains: [slug],
+            majorGuard: true
+          });
+          const q = picked ? quoteFromPair(picked) : null;
+          if (q) {
+            quote = q;
+            break;
+          }
+        }
       } catch {
         // leave null
       }
     }
   }
-  nativePriceCache[chain.id] = quote.priceUsd;
+  // Last resort: derive wrapped-native USD from a USDC (etc.) pool at $1.
+  // Used when DexScreener has no pairs on this chain (Polygon POL today).
+  if (quote.priceUsd === null && client) {
+    const derived = await quoteWrappedNativeViaStable(chain, client);
+    if (derived != null) quote = { priceUsd: derived, change24h: null };
+  }
+
+  // Only cache positive quotes — a null without a client must not block a
+  // later on-chain stable derivation for the same chain.
+  if (quote.priceUsd != null) nativePriceCache[chain.id] = quote.priceUsd;
   return quote;
 };
 
 /** Number-only wrapper kept for the legacy callers. */
 export const getNativePriceUsd = async (
   chain: Chain,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  client?: PublicClient
 ): Promise<number | null> => {
-  const q = await getNativeQuoteUsd(chain, fetchImpl);
+  const q = await getNativeQuoteUsd(chain, fetchImpl, client);
   return q.priceUsd;
 };
 
@@ -165,13 +350,25 @@ export const getTokenQuoteUsd = async (
   const slug = DEXSCREENER_CHAIN[chain.id];
 
   // Native: tokens/v1 on wrapped + pickDexPair (never pairs[0])
-  if (isNative) return getNativeQuoteUsd(chain, fetchImpl);
+  if (isNative) return getNativeQuoteUsd(chain, fetchImpl, client);
+
+  // Wrapped native is the same asset as native for USD marks (Arbitrum WETH, etc.).
+  const wrappedNative = WRAPPED_NATIVE[chain.id];
+  if (
+    wrappedNative &&
+    wrappedNative !== NATIVE_TOKEN_ADDRESS &&
+    address.toLowerCase() === wrappedNative.toLowerCase()
+  ) {
+    const nq = await getNativeQuoteUsd(chain, fetchImpl, client);
+    if (nq.priceUsd != null) return nq;
+    // Fall through to on-chain / stable anchors when DexScreener misses.
+  }
 
   // 1) DexScreener tokens/v1 by address + pickDexPair
   //    Require baseToken.address match so a WETH/USDC pair cannot price USDC as WETH.
   if (slug) {
     try {
-      const pairs = await fetchTokensV1(slug, [address], fetchImpl);
+      const pairs = normalizeDexPairsForUsdQuotes(await fetchTokensV1(slug, [address], fetchImpl));
       const picked = pickDexPair(pairs, {
         symbol,
         allowDai: true,
@@ -191,7 +388,7 @@ export const getTokenQuoteUsd = async (
 
     // 2) Search + pickDexPair (still no pairs[0])
     try {
-      const pairs = await fetchSearchPairs(symbol, fetchImpl);
+      const pairs = normalizeDexPairsForUsdQuotes(await fetchSearchPairs(symbol, fetchImpl));
       const onChain = pairs.filter((p) => {
         if ((p.chainId || "").toLowerCase() !== slug) return false;
         const base = p.baseToken?.address?.toLowerCase();
@@ -201,18 +398,21 @@ export const getTokenQuoteUsd = async (
           baseSym === symbol.toLowerCase()
         );
       });
-      const picked = pickDexPair(onChain.length ? onChain : pairs, {
-        symbol,
-        allowDai: false,
-        preferChains: [slug],
-        majorGuard: true
-      });
-      if (picked) {
-        // Prefer address match when available
-        const base = picked.baseToken?.address?.toLowerCase();
-        if (!base || base === address.toLowerCase()) {
-          const q = quoteFromPair(picked);
-          if (q) return q;
+      if (onChain.length === 0) {
+        // stay on this chain — do not price from another network's ticker
+      } else {
+        const picked = pickDexPair(onChain, {
+          symbol,
+          allowDai: false,
+          preferChains: [slug],
+          majorGuard: true
+        });
+        if (picked) {
+          const base = picked.baseToken?.address?.toLowerCase();
+          if (!base || base === address.toLowerCase()) {
+            const q = quoteFromPair(picked);
+            if (q) return q;
+          }
         }
       }
     } catch {
@@ -220,107 +420,46 @@ export const getTokenQuoteUsd = async (
     }
   }
 
-  // 3) On-chain V3 pool (quote vs wrapped native)
-  // 4) On-chain V2 pool (quote vs wrapped native)
-  //    Both paths adjust for token decimals. Raw Uniswap prices are in wei units;
-  //    skipping 10^(decToken-decNative) for a 6-decimal stable vs 18-decimal WETH
-  //    inflates USD by ~10^12 (hundreds of trillions in portfolio totals).
+  // 3) On-chain V3 / V2 vs quote anchors (wrapped native, and WETH on Polygon).
+  //    Decimal-adjust raw Uniswap prices. Also try WETH on Polygon so stables are
+  //    not forced through a bad WPOL native quote when a USDC/WETH pool exists.
   const dexes = DEX_REGISTRY[chain.id] || [];
-  const wrappedNative = WRAPPED_NATIVE[chain.id];
-  if (!wrappedNative || dexes.length === 0)
-    return { priceUsd: null, change24h: null };
-
-  const nativeUsd = await getNativeQuoteUsd(chain, fetchImpl);
-  if (nativeUsd.priceUsd === null) return { priceUsd: null, change24h: null };
+  if (dexes.length === 0) return { priceUsd: null, change24h: null };
 
   const tokenDecimals = await resolveTokenDecimals(chain, address, client);
-  const nativeDecimals = 18;
 
-  for (const dex of dexes) {
-    if (dex.type === "V3") {
-      for (const feeTier of [3000, 500, 10000]) {
-        try {
-          const pool = (await client.readContract({
-            address: dex.factory,
-            abi: uniV3FactoryAbi,
-            functionName: "getPool",
-            args: [address, wrappedNative, feeTier]
-          })) as Address;
-          if (!pool || pool === NATIVE_TOKEN_ADDRESS) continue;
-          const [token0, slot0] = await Promise.all([
-            client.readContract({
-              address: pool,
-              abi: tokenMetaAbi,
-              functionName: "token0"
-            }),
-            client.readContract({
-              address: pool,
-              abi: uniV3PoolAbi,
-              functionName: "slot0"
-            })
-          ]);
-          const sqrtPriceX96 = slot0[0] as bigint;
-          // Use Number only after scaling into a safer range via string ratio when possible.
-          const sqrtPrice = Number(sqrtPriceX96) / 2 ** 96;
-          if (!Number.isFinite(sqrtPrice) || sqrtPrice <= 0) continue;
-          const pRaw = Math.pow(sqrtPrice, 2);
-          if (!Number.isFinite(pRaw) || pRaw <= 0) continue;
-          const isToken0 =
-            (token0 as string).toLowerCase() === address.toLowerCase();
-          // Human price of our token in native = raw(token0/token1) adjusted by decimals.
-          const dec0 = isToken0 ? tokenDecimals : nativeDecimals;
-          const dec1 = isToken0 ? nativeDecimals : tokenDecimals;
-          const priceToken0InToken1 = pRaw * Math.pow(10, dec0 - dec1);
-          const priceInNative = isToken0
-            ? priceToken0InToken1
-            : 1 / priceToken0InToken1;
-          if (!Number.isFinite(priceInNative) || priceInNative <= 0) continue;
-          const usd = sanitizeOnchainUsd(priceInNative * nativeUsd.priceUsd);
-          if (usd != null) return { priceUsd: usd, change24h: null };
-        } catch {
-          continue;
-        }
-      }
-    } else if (dex.type === "V2") {
-      try {
-        const pair = (await client.readContract({
-          address: dex.factory,
-          abi: uniV2FactoryAbi,
-          functionName: "getPair",
-          args: [address, wrappedNative]
-        })) as Address;
-        if (!pair || pair === NATIVE_TOKEN_ADDRESS) continue;
-        const [token0, reserves] = await Promise.all([
-          client.readContract({
-            address: pair,
-            abi: tokenMetaAbi,
-            functionName: "token0"
-          }),
-          client.readContract({
-            address: pair,
-            abi: uniV2PairAbi,
-            functionName: "getReserves"
-          })
-        ]);
-        const isToken0 =
-          (token0 as string).toLowerCase() === address.toLowerCase();
-        const reserveToken = isToken0 ? reserves[0] : reserves[1];
-        const reserveNative = isToken0 ? reserves[1] : reserves[0];
-        if (reserveToken === 0n || reserveNative === 0n) continue;
-        // Human native per token = (reserveNative/10^dN) / (reserveToken/10^dT)
-        const priceInNative =
-          (Number(reserveNative) / Number(reserveToken)) *
-          Math.pow(10, tokenDecimals - nativeDecimals);
-        if (!Number.isFinite(priceInNative) || priceInNative <= 0) continue;
-        const usd = sanitizeOnchainUsd(priceInNative * nativeUsd.priceUsd);
-        if (usd != null) return { priceUsd: usd, change24h: null };
-      } catch {
-        continue;
-      }
+  type QuoteAnchor = { address: Address; usd: number; decimals: number };
+  const anchors: QuoteAnchor[] = [];
+  const wrapped = WRAPPED_NATIVE[chain.id];
+  if (wrapped && wrapped !== NATIVE_TOKEN_ADDRESS) {
+    const nq = await getNativeQuoteUsd(chain, fetchImpl, client);
+    if (nq.priceUsd != null) {
+      anchors.push({ address: wrapped as Address, usd: nq.priceUsd, decimals: 18 });
     }
+  }
+  // Known USD stables at $1 — pool ratios only; used when DexScreener has no
+  // pairs for this chain (Polygon) or as an additional anchor.
+  for (const s of stableAnchorsOnChain(chain)) {
+    if (s.address.toLowerCase() === address.toLowerCase()) continue;
+    anchors.push({ address: s.address, usd: 1, decimals: s.decimals });
+  }
+  if (anchors.length === 0) return { priceUsd: null, change24h: null };
+
+  for (const anchor of anchors) {
+    const px = await quoteTokenVsAnchorUsd(
+      client,
+      address,
+      tokenDecimals,
+      anchor.address,
+      anchor.decimals,
+      anchor.usd,
+      dexes
+    );
+    if (px != null) return { priceUsd: px, change24h: null };
   }
   return { priceUsd: null, change24h: null };
 };
+
 
 /** Number-only wrapper kept for the legacy callers. */
 export const getTokenPriceUsd = async (
