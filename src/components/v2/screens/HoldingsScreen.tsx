@@ -322,7 +322,7 @@ export default function HoldingsScreen({
       </div>
 
       <div
-        className="flex gap-1 overflow-x-auto [scrollbar-width:none]"
+        className="flex flex-wrap gap-1"
         data-testid="v2-chain-chips"
         role="group"
         aria-label="Chain filter"

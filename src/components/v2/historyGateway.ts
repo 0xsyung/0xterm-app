@@ -12,7 +12,12 @@ import type { HlNetwork } from "@/components/terminal/hyperliquid/config";
 import type { V2PnlHistoryRow } from "./screens/PnlScreen";
 
 export type V2HistoryResult =
-  | { status: "ok"; rows: V2PnlHistoryRow[] }
+  | {
+      status: "ok";
+      rows: V2PnlHistoryRow[];
+      sourceFillCount: number;
+      oldestFillTimeMs: number | null;
+    }
   | { status: "error"; message: string };
 
 export type V2HistoryFetcher = (
@@ -26,8 +31,37 @@ export function setV2HistoryFetcher(next: V2HistoryFetcher | null): void {
   fetcher = next;
 }
 
-
 const HL_EXPLORER_TX = "https://app.hyperliquid.xyz/explorer/tx/";
+
+const HKT_MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec"
+] as const;
+
+/** Format a fill time in Hong Kong (UTC+8, no DST). Unknown → —. */
+export function formatFillTimeHkt(isoOrMs: string | number): string {
+  const ms =
+    typeof isoOrMs === "number" ? isoOrMs : Date.parse(String(isoOrMs));
+  if (!Number.isFinite(ms)) return "—";
+  const hkt = new Date(ms + 8 * 60 * 60 * 1000);
+  const day = hkt.getUTCDate();
+  const month = HKT_MONTHS[hkt.getUTCMonth()];
+  const year = hkt.getUTCFullYear();
+  const hh = String(hkt.getUTCHours()).padStart(2, "0");
+  const mm = String(hkt.getUTCMinutes()).padStart(2, "0");
+  const ss = String(hkt.getUTCSeconds()).padStart(2, "0");
+  return `${day} ${month} ${year}, ${hh}:${mm}:${ss} HKT`;
+}
 
 /** Link a fill only when Hyperliquid returned a real transaction hash. */
 function hlTxLink(hash: string | undefined): { txUrl?: string } {
@@ -36,6 +70,12 @@ function hlTxLink(hash: string | undefined): { txUrl?: string } {
   if (!/^0x[0-9a-f]{64}$/.test(h)) return {};
   if (/^0x0+$/.test(h)) return {};
   return { txUrl: HL_EXPLORER_TX + h };
+}
+
+function parseClosedPnlUsd(fill: HlUserFill): number | null {
+  if (fill.closedPnl == null || fill.closedPnl === "") return null;
+  const n = Number(fill.closedPnl);
+  return Number.isFinite(n) ? n : null;
 }
 
 /** Map HL side/dir onto in | out | swap for the History table. */
@@ -48,6 +88,17 @@ export function mapFillType(fill: HlUserFill): string {
   if (side === "b" || side === "buy") return "in";
   if (side === "a" || side === "sell") return "out";
   return "swap";
+}
+
+export function oldestFillTimeMs(
+  fills: readonly HlUserFill[]
+): number | null {
+  let oldest: number | null = null;
+  for (const f of fills) {
+    if (!f || f.time == null || !Number.isFinite(f.time)) continue;
+    if (oldest == null || f.time < oldest) oldest = f.time;
+  }
+  return oldest;
 }
 
 export function mapHlFillsToHistory(fills: readonly HlUserFill[]): V2PnlHistoryRow[] {
@@ -70,6 +121,7 @@ export function mapHlFillsToHistory(fills: readonly HlUserFill[]): V2PnlHistoryR
       asset: f.coin,
       qty: String(f.sz),
       usd,
+      closedPnlUsd: parseClosedPnlUsd(f),
       ...hlTxLink(f.hash),
     });
   }
@@ -83,7 +135,12 @@ export async function fetchV2PnlHistory(
 ): Promise<V2HistoryResult> {
   try {
     const fills = await fetchUserFills(network, userAddress);
-    return { status: "ok", rows: mapHlFillsToHistory(fills) };
+    return {
+      status: "ok",
+      rows: mapHlFillsToHistory(fills),
+      sourceFillCount: fills.length,
+      oldestFillTimeMs: oldestFillTimeMs(fills)
+    };
   } catch (e) {
     return {
       status: "error",

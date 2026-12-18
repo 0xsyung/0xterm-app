@@ -203,7 +203,10 @@ export async function fetchUserFills(
     { type: "userFills", user: user.toLowerCase() },
     fetchImpl
   );
-  return Array.isArray(data) ? (data as HlUserFill[]) : [];
+  if (!Array.isArray(data)) {
+    throw new Error("Hyperliquid userFills response is not a list");
+  }
+  return data as HlUserFill[];
 }
 
 export async function fetchExtraAgents(

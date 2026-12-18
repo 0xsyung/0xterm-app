@@ -101,7 +101,13 @@ describe("HoldingsScreen views", () => {
     renderHoldings(true, [], "loading");
     expect(screen.getByTestId("v2-holdings-loading").textContent).toBe("Loading…");
     expect(screen.getByTestId("v2-holdings-total").textContent).toBe("—");
-    expect(screen.getByTestId("v2-chain-chips")).toBeTruthy();
+    const chips = screen.getByTestId("v2-chain-chips");
+    expect(chips).toBeTruthy();
+    expect(chips.className).toMatch(/flex-wrap/);
+    expect(chips.className).not.toMatch(/overflow-x-auto/);
+    for (const id of ["all", "eth", "arb", "base", "polygon", "op", "hype"]) {
+      expect(screen.getByTestId("v2-chain-chip-" + id)).toBeTruthy();
+    }
     expect(screen.getByTestId("v2-holdings-positions-link")).toBeTruthy();
     expect(screen.queryByTestId("v2-holdings-empty")).toBeNull();
   });

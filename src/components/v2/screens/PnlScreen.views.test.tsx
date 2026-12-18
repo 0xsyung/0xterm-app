@@ -21,6 +21,8 @@ function renderPnl(opts: {
   costBasis?: V2CostBasisRow[];
   history?: V2PnlHistoryRow[];
   historyStatus?: "idle" | "loading" | "ok" | "error";
+  historySourceFillCount?: number;
+  historyOldestFillTimeMs?: number | null;
   holdingsCount?: number;
   holdingsStatus?: "idle" | "loading" | "ok" | "error";
   hasSnapshot?: boolean;
@@ -41,6 +43,12 @@ function renderPnl(opts: {
         costBasis={opts.costBasis ?? []}
         history={opts.history ?? []}
         historyStatus={opts.historyStatus ?? "ok"}
+        historySourceFillCount={opts.historySourceFillCount ?? (opts.history?.length ?? 0)}
+        historyOldestFillTimeMs={
+          opts.historyOldestFillTimeMs !== undefined
+            ? opts.historyOldestFillTimeMs
+            : null
+        }
         holdingsCount={opts.holdingsCount ?? 0}
         holdingsStatus={opts.holdingsStatus ?? "ok"}
         hasSnapshot={opts.hasSnapshot ?? false}
@@ -87,18 +95,33 @@ describe("PnlScreen views", () => {
     );
   });
 
-  it("holdings with unknown PnL show em dashes, never $0.00", () => {
+  it("holdings without snapshot keep unrealized as em dash; empty history realized is $0.00", () => {
     renderPnl({ holdingsCount: 1 });
-    const summary = screen.getByTestId("v2-pnl-summary");
-    expect(summary.textContent).toMatch(/—/);
-    expect(summary.textContent).not.toMatch(/\$0\.00/);
+    const summary = screen.getByTestId("v2-pnl-summary").textContent || "";
+    expect(summary).toMatch(/—/);
+    expect(summary).toMatch(/\$0\.00/);
+    expect(summary).toMatch(/no recorded cost basis/);
   });
 
   it("summary shows signed values and marks losses", () => {
+    const t0 = Date.parse("2026-12-18T00:00:00.000Z");
     renderPnl({
       holdingsCount: 2,
       hasSnapshot: true,
-      summary: { unrealizedUsd: 12.5, realizedUsd: -3, totalUsd: 9.5 }
+      summary: { unrealizedUsd: 12.5, realizedUsd: null, totalUsd: null },
+      history: [
+        {
+          id: "r1",
+          time: new Date(t0).toISOString(),
+          type: "swap",
+          asset: "ETH",
+          qty: "1",
+          usd: 10,
+          closedPnlUsd: -3
+        }
+      ],
+      historySourceFillCount: 1,
+      historyOldestFillTimeMs: t0
     });
     const text = screen.getByTestId("v2-pnl-summary").textContent || "";
     expect(text).toMatch(/\+\$12\.50/);
@@ -347,5 +370,116 @@ describe("PnlScreen views", () => {
       "Loading…"
     );
     expect(screen.queryByText("No cost basis rows yet.")).toBeNull();
+  });
+});
+
+
+describe("PnlScreen 18 Dec review fixes", () => {
+  afterEach(() => cleanup());
+
+  it("empty successful history shows Realized $0.00 and explanation", () => {
+    renderPnl({
+      holdingsCount: 1,
+      history: [],
+      historyStatus: "ok",
+      historySourceFillCount: 0,
+      historyOldestFillTimeMs: null
+    });
+    const summary = screen.getByTestId("v2-pnl-summary").textContent || "";
+    expect(summary).toMatch(/\$0\.00/);
+    expect(summary).toMatch(/Realized is closed PnL from Hyperliquid fills/);
+    expect(summary).toMatch(/no recorded cost basis/);
+    expect(summary).toMatch(/Total is the known side only/);
+  });
+
+  it("2000-fill cap leaves Realized as em dash with cut-off explanation", () => {
+    const now = Date.now();
+    renderPnl({
+      holdingsCount: 1,
+      history: [
+        {
+          id: "1",
+          time: new Date(now - 60_000).toISOString(),
+          type: "swap",
+          asset: "ETH",
+          qty: "1",
+          usd: 10,
+          closedPnlUsd: 5
+        }
+      ],
+      historySourceFillCount: 2000,
+      historyOldestFillTimeMs: now - 60_000
+    });
+    const summary = screen.getByTestId("v2-pnl-summary").textContent || "";
+    expect(summary).toMatch(/—/);
+    expect(summary).not.toMatch(/\+\$5/);
+    expect(summary).toMatch(/older Hyperliquid fills for this period are not included/);
+  });
+
+  it("history cap notice shows above rows for All when source is capped", () => {
+    const now = Date.now();
+    renderPnl({
+      holdingsCount: 1,
+      history: [
+        {
+          id: "1",
+          time: new Date(now - 60_000).toISOString(),
+          type: "in",
+          asset: "ETH",
+          qty: "1",
+          usd: 10,
+          closedPnlUsd: 1
+        }
+      ],
+      historySourceFillCount: 2000,
+      historyOldestFillTimeMs: now - 60_000
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history-cap").textContent).toBe(
+      "Showing the latest 2000 fills. Older fills are not shown."
+    );
+  });
+
+  it("history times render in HKT", () => {
+    renderPnl({
+      holdingsCount: 1,
+      history: [
+        {
+          id: "1",
+          time: "2026-12-18T01:17:51.053Z",
+          type: "in",
+          asset: "ETH",
+          qty: "1",
+          usd: 10,
+          closedPnlUsd: 0
+        }
+      ],
+      historySourceFillCount: 1,
+      historyOldestFillTimeMs: Date.parse("2026-12-18T01:17:51.053Z")
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history").textContent).toMatch(
+      /18 Dec 2026, 09:17:51 HKT/
+    );
+    expect(screen.getByTestId("v2-pnl-history").textContent).not.toMatch(
+      /2026-12-18T01:17:51/
+    );
+  });
+
+  it("failed history source keeps History unavailable and realized explanation", () => {
+    renderPnl({
+      holdingsCount: 1,
+      history: [],
+      historyStatus: "error",
+      historySourceFillCount: 0
+    });
+    fireEvent.click(screen.getByTestId("v2-pnl-view-history"));
+    expect(screen.getByTestId("v2-pnl-history-error").textContent).toBe(
+      "History unavailable."
+    );
+    fireEvent.click(screen.getByTestId("v2-pnl-view-summary"));
+    expect(screen.getByTestId("v2-pnl-summary-explain").textContent).toMatch(
+      /Realized is — because history is unavailable/
+    );
   });
 });

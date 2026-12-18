@@ -8,7 +8,9 @@ import {
   mapHlFillsToHistory,
   fetchV2PnlHistory,
   setV2HistoryFetcher,
-  loadV2PnlHistory
+  loadV2PnlHistory,
+  formatFillTimeHkt,
+  oldestFillTimeMs
 } from "./historyGateway";
 import type { HlUserFill } from "@/components/terminal/hyperliquid/info";
 
@@ -76,10 +78,17 @@ describe("historyGateway", () => {
   });
 
   it("fetchV2PnlHistory returns ok rows or error", async () => {
-    vi.mocked(fetchUserFills).mockResolvedValueOnce([fill({ tid: 9 })]);
+    vi.mocked(fetchUserFills).mockResolvedValueOnce([
+      fill({ tid: 9, closedPnl: "1.5", time: 1_700_000_000_000 })
+    ]);
     const ok = await fetchV2PnlHistory("0xabc");
     expect(ok.status).toBe("ok");
-    if (ok.status === "ok") expect(ok.rows[0]?.id).toBe("hl-9");
+    if (ok.status === "ok") {
+      expect(ok.rows[0]?.id).toBe("hl-9");
+      expect(ok.rows[0]?.closedPnlUsd).toBe(1.5);
+      expect(ok.sourceFillCount).toBe(1);
+      expect(ok.oldestFillTimeMs).toBe(1_700_000_000_000);
+    }
 
     vi.mocked(fetchUserFills).mockRejectedValueOnce(new Error("down"));
     const err = await fetchV2PnlHistory("0xabc");
@@ -87,16 +96,31 @@ describe("historyGateway", () => {
   });
 
   it("loadV2PnlHistory uses injected fetcher", async () => {
-    setV2HistoryFetcher(async () => ({ status: "ok", rows: [] }));
+    setV2HistoryFetcher(async () => ({
+      status: "ok",
+      rows: [],
+      sourceFillCount: 0,
+      oldestFillTimeMs: null
+    }));
     const res = await loadV2PnlHistory("0xabc");
-    expect(res).toEqual({ status: "ok", rows: [] });
+    expect(res).toEqual({
+      status: "ok",
+      rows: [],
+      sourceFillCount: 0,
+      oldestFillTimeMs: null
+    });
   });
 
   it("loadV2PnlHistory defaults to fetchV2PnlHistory when no fetcher set", async () => {
     setV2HistoryFetcher(null);
     vi.mocked(fetchUserFills).mockResolvedValueOnce([]);
     const res = await loadV2PnlHistory("0xabc");
-    expect(res).toEqual({ status: "ok", rows: [] });
+    expect(res).toEqual({
+      status: "ok",
+      rows: [],
+      sourceFillCount: 0,
+      oldestFillTimeMs: null
+    });
     expect(fetchUserFills).toHaveBeenCalled();
   });
 
@@ -108,5 +132,24 @@ describe("historyGateway", () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]?.id).toContain("hl-1700000000000");
     expect(rows[0]?.usd).toBeNull();
+  });
+
+  it("formatFillTimeHkt shows Hong Kong time without milliseconds", () => {
+    expect(formatFillTimeHkt("2026-12-18T01:17:51.053Z")).toBe(
+      "18 Dec 2026, 09:17:51 HKT"
+    );
+    expect(formatFillTimeHkt("not-a-time")).toBe("—");
+    expect(formatFillTimeHkt(Number.NaN)).toBe("—");
+  });
+
+  it("oldestFillTimeMs picks the earliest valid fill time", () => {
+    expect(
+      oldestFillTimeMs([
+        fill({ time: 300 }),
+        fill({ time: 100 }),
+        fill({ time: undefined as unknown as number })
+      ])
+    ).toBe(100);
+    expect(oldestFillTimeMs([])).toBeNull();
   });
 });

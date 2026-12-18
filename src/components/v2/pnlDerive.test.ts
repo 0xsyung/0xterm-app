@@ -4,11 +4,17 @@
  */
 import { describe, expect, it } from "vitest";
 import {
+  combinePnlTotal,
+  computeRealizedUsd,
   deriveCostBasis,
   derivePnlSummary,
   filterHistoryByPeriod,
+  historyCapHidesOlder,
   isPnlGloballyEmpty,
-  periodCutoffMs
+  periodCutoffMs,
+  pnlSummaryExplainLines,
+  realizedCoversPeriod,
+  HL_USER_FILLS_CAP
 } from "./pnlDerive";
 import type { V2PnlHistoryRow } from "./screens/PnlScreen";
 
@@ -118,5 +124,147 @@ describe("pnlDerive extra branches", () => {
     expect(basis[0]?.avgCostUsd).toBeNull();
     expect(basis[0]?.basisFromSnapshot).toBe(false);
     expect(basis[0]?.markUsd).toBe(3000);
+  });
+});
+
+
+describe("pnlDerive realized and cap", () => {
+  const now = Date.parse("2026-12-18T12:00:00.000Z");
+  const row = (
+    over: Partial<V2PnlHistoryRow> & Pick<V2PnlHistoryRow, "id" | "time">
+  ): V2PnlHistoryRow => ({
+    type: "swap",
+    asset: "ETH",
+    qty: "1",
+    usd: 10,
+    closedPnlUsd: 1,
+    ...over
+  });
+
+  it("empty complete history yields realized 0", () => {
+    expect(
+      computeRealizedUsd([], "All", {
+        historyStatus: "ok",
+        sourceFillCount: 0,
+        oldestFillTimeMs: null,
+        nowMs: now
+      })
+    ).toBe(0);
+  });
+
+  it("2000-fill All does not cover; shorter windows can when oldest is before cutoff", () => {
+    expect(realizedCoversPeriod(HL_USER_FILLS_CAP, now - 1000, "All", now)).toBe(
+      false
+    );
+    expect(historyCapHidesOlder(HL_USER_FILLS_CAP, now - 1000, "All", now)).toBe(
+      true
+    );
+    const oldestBefore24h = now - 25 * 60 * 60 * 1000;
+    expect(
+      realizedCoversPeriod(HL_USER_FILLS_CAP, oldestBefore24h, "24h", now)
+    ).toBe(true);
+    expect(
+      historyCapHidesOlder(HL_USER_FILLS_CAP, oldestBefore24h, "24h", now)
+    ).toBe(false);
+    const oldestInside24h = now - 60 * 60 * 1000;
+    expect(
+      realizedCoversPeriod(HL_USER_FILLS_CAP, oldestInside24h, "24h", now)
+    ).toBe(false);
+    expect(
+      historyCapHidesOlder(HL_USER_FILLS_CAP, oldestInside24h, "24h", now)
+    ).toBe(true);
+  });
+
+  it("sums closedPnl in period and refuses a missing closedPnl", () => {
+    const history = [
+      row({ id: "a", time: new Date(now - 1000).toISOString(), closedPnlUsd: 2 }),
+      row({ id: "b", time: new Date(now - 2000).toISOString(), closedPnlUsd: -0.5 })
+    ];
+    expect(
+      computeRealizedUsd(history, "24h", {
+        historyStatus: "ok",
+        sourceFillCount: 2,
+        oldestFillTimeMs: now - 2000,
+        nowMs: now
+      })
+    ).toBeCloseTo(1.5);
+
+    const missing = [
+      row({ id: "a", time: new Date(now - 1000).toISOString(), closedPnlUsd: null })
+    ];
+    expect(
+      computeRealizedUsd(missing, "24h", {
+        historyStatus: "ok",
+        sourceFillCount: 1,
+        oldestFillTimeMs: now - 1000,
+        nowMs: now
+      })
+    ).toBeNull();
+  });
+
+  it("history error and loading leave realized unknown", () => {
+    expect(
+      computeRealizedUsd([], "All", {
+        historyStatus: "error",
+        sourceFillCount: 0,
+        oldestFillTimeMs: null,
+        nowMs: now
+      })
+    ).toBeNull();
+    expect(
+      computeRealizedUsd([], "All", {
+        historyStatus: "loading",
+        sourceFillCount: 0,
+        oldestFillTimeMs: null,
+        nowMs: now
+      })
+    ).toBeNull();
+  });
+
+  it("combinePnlTotal and explain lines follow the lock order", () => {
+    expect(combinePnlTotal(null, null)).toBeNull();
+    expect(combinePnlTotal(5, null)).toBe(5);
+    expect(combinePnlTotal(null, 3)).toBe(3);
+    expect(combinePnlTotal(5, 3)).toBe(8);
+
+    const cutOff = pnlSummaryExplainLines({
+      unrealizedUsd: null,
+      realizedUsd: null,
+      totalUsd: null,
+      historyStatus: "ok",
+      sourceFillCount: HL_USER_FILLS_CAP,
+      oldestFillTimeMs: now - 1000,
+      period: "All",
+      nowMs: now
+    });
+    expect(cutOff[0]).toMatch(/no recorded cost basis/);
+    expect(cutOff[1]).toMatch(/older Hyperliquid fills/);
+
+    const histFail = pnlSummaryExplainLines({
+      unrealizedUsd: null,
+      realizedUsd: null,
+      totalUsd: null,
+      historyStatus: "error",
+      sourceFillCount: 0,
+      oldestFillTimeMs: null,
+      period: "All",
+      nowMs: now
+    });
+    expect(histFail.some((l) => /history is unavailable/.test(l))).toBe(true);
+
+    const known = pnlSummaryExplainLines({
+      unrealizedUsd: null,
+      realizedUsd: 0,
+      totalUsd: 0,
+      historyStatus: "ok",
+      sourceFillCount: 0,
+      oldestFillTimeMs: null,
+      period: "All",
+      nowMs: now
+    });
+    expect(known).toContain(
+      "Realized is closed PnL from Hyperliquid fills in this period."
+    );
+    expect(known).toContain("Total is the known side only.");
   });
 });

@@ -34,7 +34,7 @@ vi.mock("./holdingsGateway", () => ({
 }));
 
 vi.mock("./historyGateway", () => ({
-  loadV2PnlHistory: vi.fn(async () => ({ status: "ok" as const, rows: [] }))
+  loadV2PnlHistory: vi.fn(async () => ({ status: "ok" as const, rows: [], sourceFillCount: 0, oldestFillTimeMs: null }))
 }));
 
 vi.mock("@reown/appkit/react", () => ({

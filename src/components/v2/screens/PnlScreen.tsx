@@ -12,9 +12,14 @@ import { BTN_TOUCH, btnClass } from "@/components/terminal/ui/buttonClasses";
 import { V2_PNL_PERIODS, type V2PnlPeriod } from "../nav";
 import { useV2 } from "../V2Context";
 import type { V2HoldingsStatus } from "./HoldingsScreen";
+import { formatFillTimeHkt } from "../historyGateway";
 import {
+  combinePnlTotal,
+  computeRealizedUsd,
   filterHistoryByPeriod,
-  isPnlGloballyEmpty
+  historyCapHidesOlder,
+  isPnlGloballyEmpty,
+  pnlSummaryExplainLines
 } from "../pnlDerive";
 
 export type V2PnlSummary = {
@@ -40,12 +45,15 @@ export type V2HistoryStatus = "idle" | "loading" | "ok" | "error";
 
 export type V2PnlHistoryRow = {
   id: string;
+  /** ISO timestamp for filtering; display uses Hong Kong time. */
   time: string;
   type: string;
   asset: string;
   qty: string;
   usd: number | null;
   txUrl?: string;
+  /** Hyperliquid closedPnl for this fill; null when missing or non-finite. */
+  closedPnlUsd?: number | null;
 };
 
 function formatUsd(n: number | null): string {
@@ -75,6 +83,8 @@ export default function PnlScreen({
   costBasis,
   history,
   historyStatus = "ok",
+  historySourceFillCount = 0,
+  historyOldestFillTimeMs = null,
   holdingsCount = 0,
   holdingsStatus = "ok",
   hasSnapshot = false,
@@ -86,6 +96,8 @@ export default function PnlScreen({
   costBasis: V2CostBasisRow[];
   history: V2PnlHistoryRow[];
   historyStatus?: V2HistoryStatus;
+  historySourceFillCount?: number;
+  historyOldestFillTimeMs?: number | null;
   holdingsCount?: number;
   holdingsStatus?: V2HoldingsStatus;
   hasSnapshot?: boolean;
@@ -98,6 +110,64 @@ export default function PnlScreen({
   const filteredHistory = useMemo(
     () => filterHistoryByPeriod(history, period),
     [history, period]
+  );
+
+  const realizedUsd = useMemo(
+    () =>
+      computeRealizedUsd(history, period, {
+        historyStatus,
+        sourceFillCount: historySourceFillCount,
+        oldestFillTimeMs: historyOldestFillTimeMs
+      }),
+    [
+      history,
+      period,
+      historyStatus,
+      historySourceFillCount,
+      historyOldestFillTimeMs
+    ]
+  );
+
+  const displaySummary = useMemo(() => {
+    const unrealizedUsd = summary.unrealizedUsd;
+    const totalUsd = combinePnlTotal(unrealizedUsd, realizedUsd);
+    return { unrealizedUsd, realizedUsd, totalUsd };
+  }, [summary.unrealizedUsd, realizedUsd]);
+
+  const explainLines = useMemo(
+    () =>
+      pnlSummaryExplainLines({
+        unrealizedUsd: displaySummary.unrealizedUsd,
+        realizedUsd: displaySummary.realizedUsd,
+        totalUsd: displaySummary.totalUsd,
+        historyStatus,
+        sourceFillCount: historySourceFillCount,
+        oldestFillTimeMs: historyOldestFillTimeMs,
+        period
+      }),
+    [
+      displaySummary,
+      historyStatus,
+      historySourceFillCount,
+      historyOldestFillTimeMs,
+      period
+    ]
+  );
+
+  const showCapNotice = useMemo(
+    () =>
+      historyStatus === "ok" &&
+      historyCapHidesOlder(
+        historySourceFillCount,
+        historyOldestFillTimeMs,
+        period
+      ),
+    [
+      historyStatus,
+      historySourceFillCount,
+      historyOldestFillTimeMs,
+      period
+    ]
   );
 
   const hasReal =
@@ -226,34 +296,43 @@ export default function PnlScreen({
           No PnL history yet.
         </p>
       ) : view === "summary" ? (
-        <div
-          className="grid grid-cols-1 sm:grid-cols-3 gap-2"
-          data-testid="v2-pnl-summary"
-        >
-          {(
-            [
-              ["Unrealized", summary.unrealizedUsd],
-              ["Realized", summary.realizedUsd],
-              ["Total", summary.totalUsd]
-            ] as const
-          ).map(([label, value]) => (
-            <div
-              key={label}
-              className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-3"}
-            >
-              <div className={"text-[10px] uppercase tracking-widest " + theme.muted}>
-                {label}
-              </div>
+        <div className="flex flex-col gap-2" data-testid="v2-pnl-summary">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+            {(
+              [
+                ["Unrealized", displaySummary.unrealizedUsd],
+                ["Realized", displaySummary.realizedUsd],
+                ["Total", displaySummary.totalUsd]
+              ] as const
+            ).map(([label, value]) => (
               <div
-                className={
-                  "text-lg font-bold tabular-nums " +
-                  (value != null && value < 0 ? theme.warn : theme.primary)
-                }
+                key={label}
+                className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-3"}
               >
-                {formatUsd(value)}
+                <div className={"text-[10px] uppercase tracking-widest " + theme.muted}>
+                  {label}
+                </div>
+                <div
+                  className={
+                    "text-lg font-bold tabular-nums " +
+                    (value != null && value < 0 ? theme.warn : theme.primary)
+                  }
+                >
+                  {formatUsd(value)}
+                </div>
               </div>
+            ))}
+          </div>
+          {explainLines.length > 0 ? (
+            <div
+              className={"flex flex-col gap-1 text-[11px] " + theme.muted}
+              data-testid="v2-pnl-summary-explain"
+            >
+              {explainLines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
             </div>
-          ))}
+          ) : null}
         </div>
       ) : view === "basis" ? (
         <ul className="flex flex-col gap-1" data-testid="v2-pnl-basis">
@@ -312,35 +391,45 @@ export default function PnlScreen({
           ) : filteredHistory.length === 0 ? (
             <p className={theme.muted}>No ledger rows yet.</p>
           ) : (
-            filteredHistory.map((row) => (
-              <li
-                key={row.id}
-                className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-3"}
-              >
-                <div className="flex justify-between gap-2 text-sm">
-                  <span className="font-bold">
-                    {row.type} · {row.asset}
-                  </span>
-                  <span className="tabular-nums">{formatUsd(row.usd)}</span>
-                </div>
-                <div className={"text-[11px] " + theme.muted}>
-                  {row.time} · {row.qty}
-                  {row.txUrl ? (
-                    <>
-                      {" · "}
-                      <a
-                        href={row.txUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="underline"
-                      >
-                        tx
-                      </a>
-                    </>
-                  ) : null}
-                </div>
-              </li>
-            ))
+            <>
+              {showCapNotice ? (
+                <p
+                  className={"text-[11px] " + theme.muted}
+                  data-testid="v2-pnl-history-cap"
+                >
+                  Showing the latest 2000 fills. Older fills are not shown.
+                </p>
+              ) : null}
+              {filteredHistory.map((row) => (
+                <li
+                  key={row.id}
+                  className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-3"}
+                >
+                  <div className="flex justify-between gap-2 text-sm">
+                    <span className="font-bold">
+                      {row.type} · {row.asset}
+                    </span>
+                    <span className="tabular-nums">{formatUsd(row.usd)}</span>
+                  </div>
+                  <div className={"text-[11px] " + theme.muted}>
+                    {formatFillTimeHkt(row.time)} · {row.qty}
+                    {row.txUrl ? (
+                      <>
+                        {" · "}
+                        <a
+                          href={row.txUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="underline"
+                        >
+                          tx
+                        </a>
+                      </>
+                    ) : null}
+                  </div>
+                </li>
+              ))}
+            </>
           )}
         </ul>
       )}
