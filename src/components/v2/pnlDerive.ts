@@ -178,3 +178,152 @@ export function isPnlGloballyEmpty(
     Object.keys(snapshot.holdings).length > 0;
   return holdingsCount === 0 && !hasSnap && historyCount === 0;
 }
+
+
+/** Hyperliquid userFills hard cap. */
+export const HL_USER_FILLS_CAP = 2000;
+
+/**
+ * True when the returned fill set covers the whole selected period for realized PnL.
+ * Fewer than 2000 fills → complete. 2000 fills cover a window only when the oldest
+ * returned fill is earlier than the period start. All never covers a 2000-fill set.
+ */
+export function realizedCoversPeriod(
+  sourceFillCount: number,
+  oldestFillTimeMs: number | null,
+  period: V2PnlPeriod,
+  nowMs: number = Date.now()
+): boolean {
+  if (sourceFillCount < HL_USER_FILLS_CAP) return true;
+  if (period === "All") return false;
+  const cutoff = periodCutoffMs(period, nowMs);
+  if (cutoff == null) return false;
+  if (oldestFillTimeMs == null || !Number.isFinite(oldestFillTimeMs)) return false;
+  return oldestFillTimeMs < cutoff;
+}
+
+/**
+ * Cap notice when the source returned 2000 fills and older fills in this period
+ * may be missing. All always notices a 2000-fill response.
+ */
+export function historyCapHidesOlder(
+  sourceFillCount: number,
+  oldestFillTimeMs: number | null,
+  period: V2PnlPeriod,
+  nowMs: number = Date.now()
+): boolean {
+  if (sourceFillCount < HL_USER_FILLS_CAP) return false;
+  if (period === "All") return true;
+  const cutoff = periodCutoffMs(period, nowMs);
+  if (cutoff == null) return true;
+  if (oldestFillTimeMs == null || !Number.isFinite(oldestFillTimeMs)) return true;
+  return oldestFillTimeMs >= cutoff;
+}
+
+export type RealizedComputeStatus = "idle" | "loading" | "ok" | "error";
+
+/**
+ * Realized USD from Hyperliquid closedPnl on fills in the period, only when the
+ * returned set covers the period. Never subtracts fees. Empty complete history → 0.
+ */
+export function computeRealizedUsd(
+  history: readonly V2PnlHistoryRow[],
+  period: V2PnlPeriod,
+  opts: {
+    historyStatus: RealizedComputeStatus;
+    sourceFillCount: number;
+    oldestFillTimeMs: number | null;
+    nowMs?: number;
+  }
+): number | null {
+  const nowMs = opts.nowMs ?? Date.now();
+  if (opts.historyStatus === "loading" || opts.historyStatus === "idle") {
+    return null;
+  }
+  if (opts.historyStatus === "error") return null;
+  if (
+    !realizedCoversPeriod(
+      opts.sourceFillCount,
+      opts.oldestFillTimeMs,
+      period,
+      nowMs
+    )
+  ) {
+    return null;
+  }
+  const rows = filterHistoryByPeriod(history, period, nowMs);
+  let sum = 0;
+  for (const row of rows) {
+    if (row.closedPnlUsd == null || !Number.isFinite(row.closedPnlUsd)) {
+      return null;
+    }
+    sum += row.closedPnlUsd;
+  }
+  return sum;
+}
+
+/** Combine unrealized + realized into Total per the lock. */
+export function combinePnlTotal(
+  unrealizedUsd: number | null,
+  realizedUsd: number | null
+): number | null {
+  if (unrealizedUsd != null && realizedUsd != null) {
+    return unrealizedUsd + realizedUsd;
+  }
+  if (unrealizedUsd != null) return unrealizedUsd;
+  if (realizedUsd != null) return realizedUsd;
+  return null;
+}
+
+export type PnlSummaryExplainOpts = {
+  unrealizedUsd: number | null;
+  realizedUsd: number | null;
+  totalUsd: number | null;
+  historyStatus: RealizedComputeStatus;
+  sourceFillCount: number;
+  oldestFillTimeMs: number | null;
+  period: V2PnlPeriod;
+  nowMs?: number;
+};
+
+/** Muted explanation lines under Summary cards, lock order. */
+export function pnlSummaryExplainLines(
+  opts: PnlSummaryExplainOpts
+): string[] {
+  const lines: string[] = [];
+  const nowMs = opts.nowMs ?? Date.now();
+  if (opts.unrealizedUsd == null) {
+    lines.push(
+      "Unrealized is — because no recorded cost basis is stored for this wallet."
+    );
+  }
+  if (opts.realizedUsd == null) {
+    if (opts.historyStatus === "error") {
+      lines.push("Realized is — because history is unavailable.");
+    } else if (
+      opts.historyStatus === "ok" &&
+      historyCapHidesOlder(
+        opts.sourceFillCount,
+        opts.oldestFillTimeMs,
+        opts.period,
+        nowMs
+      )
+    ) {
+      lines.push(
+        "Realized is — because older Hyperliquid fills for this period are not included."
+      );
+    }
+    // loading/idle: no extra realized line
+  } else {
+    lines.push(
+      "Realized is closed PnL from Hyperliquid fills in this period."
+    );
+  }
+  const onlyOneKnown =
+    (opts.unrealizedUsd != null && opts.realizedUsd == null) ||
+    (opts.unrealizedUsd == null && opts.realizedUsd != null);
+  if (onlyOneKnown && opts.totalUsd != null) {
+    lines.push("Total is the known side only.");
+  }
+  return lines;
+}

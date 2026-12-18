@@ -135,10 +135,16 @@ function V2ShellInner() {
   const [history, setHistory] = useState<V2PnlHistoryRow[]>([]);
   const [historyStatus, setHistoryStatus] =
     useState<V2HistoryStatus>("idle");
+  const [historySourceFillCount, setHistorySourceFillCount] = useState(0);
+  const [historyOldestFillTimeMs, setHistoryOldestFillTimeMs] = useState<
+    number | null
+  >(null);
   useEffect(() => {
     if (!isConnected || !address) {
       setHistory([]);
       setHistoryStatus("idle");
+      setHistorySourceFillCount(0);
+      setHistoryOldestFillTimeMs(null);
       return;
     }
     let cancelled = false;
@@ -147,9 +153,13 @@ function V2ShellInner() {
       if (cancelled) return;
       if (res.status === "ok") {
         setHistory(res.rows);
+        setHistorySourceFillCount(res.sourceFillCount);
+        setHistoryOldestFillTimeMs(res.oldestFillTimeMs);
         setHistoryStatus("ok");
       } else {
         setHistory([]);
+        setHistorySourceFillCount(0);
+        setHistoryOldestFillTimeMs(null);
         setHistoryStatus("error");
       }
     });
@@ -224,6 +234,8 @@ function V2ShellInner() {
             costBasis={costBasis}
             history={history}
             historyStatus={historyStatus}
+            historySourceFillCount={historySourceFillCount}
+            historyOldestFillTimeMs={historyOldestFillTimeMs}
             holdingsCount={holdings.length}
             holdingsStatus={holdingsStatus}
             hasSnapshot={hasSnapshot}

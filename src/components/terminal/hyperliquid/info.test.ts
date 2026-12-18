@@ -102,13 +102,15 @@ describe("hl info client (#190)", () => {
     ).toBeNull();
   });
 
-  it("fetchUserFills returns array (non-array → empty)", async () => {
+  it("fetchUserFills returns array and rejects a non-list body", async () => {
     const fills = await fetchUserFills(
       "testnet",
       "0xu",
       mockFetch([{ coin: "BTC", px: "1", sz: "1", side: "B", time: 1, startPosition: "0" }])
     );
     expect(fills).toHaveLength(1);
-    expect(await fetchUserFills("testnet", "0xu", mockFetch({ nope: true }))).toEqual([]);
+    await expect(
+      fetchUserFills("testnet", "0xu", mockFetch({ nope: true }))
+    ).rejects.toThrow(/not a list/);
   });
 });
