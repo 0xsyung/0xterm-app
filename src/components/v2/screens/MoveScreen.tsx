@@ -116,6 +116,8 @@ export default function MoveScreen({
       setQrDataUrl(null);
       return;
     }
+    // Drop the previous address's QR while the new one is generated.
+    setQrDataUrl(null);
     void import("qrcode")
       .then((QR) =>
         QR.toDataURL(walletAddress, {
@@ -160,76 +162,84 @@ export default function MoveScreen({
     let cancelled = false;
     setFeeLoading(true);
     void (async () => {
-      if (action === "send") {
-        if (!recipientOk) return;
-        const to = getAddress(recipient.trim()) as Address;
-        const nativePriceUsd = await loadNativePriceUsd(chain);
-        if (cancelled) return;
-        if (isNativeSymbol(asset, chainId)) {
-          const valueWei = parseUnits(
-            amount,
-            chain.nativeCurrency.decimals ?? 18
-          );
-          const est = await estimateSendFee({
-            client,
-            account: walletAddress,
-            to,
-            valueWei,
-            nativeSymbol,
-            nativePriceUsd
-          });
-          if (!cancelled) {
-            setFee(est);
-            setFeeLoading(false);
-          }
-        } else {
-          const tok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
-          if (!tok) {
+      try {
+        if (action === "send") {
+          if (!recipientOk) return;
+          const to = getAddress(recipient.trim()) as Address;
+          const nativePriceUsd = await loadNativePriceUsd(chain);
+          if (cancelled) return;
+          if (isNativeSymbol(asset, chainId)) {
+            const valueWei = parseUnits(
+              amount,
+              chain.nativeCurrency.decimals ?? 18
+            );
+            const est = await estimateSendFee({
+              client,
+              account: walletAddress,
+              to,
+              valueWei,
+              nativeSymbol,
+              nativePriceUsd
+            });
             if (!cancelled) {
-              setFee({
-                status: "unavailable",
-                label: "Fee estimate unavailable."
-              });
+              setFee(est);
               setFeeLoading(false);
             }
-            return;
+          } else {
+            const tok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
+            if (!tok) {
+              if (!cancelled) {
+                setFee({
+                  status: "unavailable",
+                  label: "Fee estimate unavailable."
+                });
+                setFeeLoading(false);
+              }
+              return;
+            }
+            const amountWei = parseUnits(amount, tok.decimals);
+            const est = await estimateErc20TransferFee({
+              client,
+              account: walletAddress,
+              token: tok.address as Address,
+              to,
+              amountWei,
+              nativeSymbol,
+              nativePriceUsd
+            });
+            if (!cancelled) {
+              setFee(est);
+              setFeeLoading(false);
+            }
           }
-          const amountWei = parseUnits(amount, tok.decimals);
-          const est = await estimateErc20TransferFee({
-            client,
-            account: walletAddress,
-            token: tok.address as Address,
-            to,
-            amountWei,
-            nativeSymbol,
-            nativePriceUsd
-          });
+          return;
+        }
+        const q = await quoteSwapRoute({
+          client,
+          chain,
+          tokenInSymbol: asset,
+          tokenOutSymbol: tokenOut,
+          amountIn: amount,
+          slippagePct: Number(slippage) || 0.5
+        });
+        if (cancelled) return;
+        setQuote(q);
+        try {
+          const [gasPrice, nativePriceUsd] = await Promise.all([
+            client.getGasPrice(),
+            loadNativePriceUsd(chain)
+          ]);
+          if (cancelled) return;
+          setFee(swapFeeFromGasPrice(gasPrice, nativeSymbol, nativePriceUsd));
+          setFeeLoading(false);
+        } catch {
           if (!cancelled) {
-            setFee(est);
+            setFee({ status: "unavailable", label: "Fee estimate unavailable." });
             setFeeLoading(false);
           }
         }
-        return;
-      }
-      const q = await quoteSwapRoute({
-        client,
-        chain,
-        tokenInSymbol: asset,
-        tokenOutSymbol: tokenOut,
-        amountIn: amount,
-        slippagePct: Number(slippage) || 0.5
-      });
-      if (cancelled) return;
-      setQuote(q);
-      try {
-        const [gasPrice, nativePriceUsd] = await Promise.all([
-          client.getGasPrice(),
-          loadNativePriceUsd(chain)
-        ]);
-        if (cancelled) return;
-        setFee(swapFeeFromGasPrice(gasPrice, nativeSymbol, nativePriceUsd));
-        setFeeLoading(false);
       } catch {
+        // parseUnits throws on amounts like "1e-3", "+1", or " 1".
         if (!cancelled) {
           setFee({ status: "unavailable", label: "Fee estimate unavailable." });
           setFeeLoading(false);
@@ -790,7 +800,7 @@ export default function MoveScreen({
                   : "Min out: unavailable (" + tokenOut + ")"}
               </div>
               <div className={"text-[11px] " + theme.muted}>
-                {feeEstimateLabel ?? "Estimating fee…"} · Slippage{" "}
+                {feeEstimateLabel ? feeEstimateLabel + " · " : ""}Slippage{" "}
                 {slippage}%
               </div>
             </>
