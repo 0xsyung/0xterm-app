@@ -226,21 +226,30 @@ describe("NewsScreen editorial reader (#323)", () => {
     expect(input.className).not.toMatch(/max-w-\[448px\]/);
   });
 
-  it("keeps category chips scrollable with 44px targets and end pad", async () => {
+  it("wraps category chips so all seven stay visible at 390 with 44px targets", async () => {
     await renderNews();
     const chips = screen.getByTestId("v2-news-category-tabs");
-    expect(chips.className).toMatch(/overflow-x-auto/);
-    expect(screen.getByTestId("v2-news-cat-scroll-pad")).not.toBeNull();
-    const defi = screen.getByTestId("v2-news-cat-defi");
-    expect(defi.className).toMatch(/min-h-\[44px\]/);
-    expect(defi.className).toMatch(/uppercase/);
-    expect(defi.className).toMatch(/tracking-widest/);
+    expect(chips.className).toMatch(/flex-wrap/);
+    expect(chips.className).not.toMatch(/overflow-x-auto/);
+    expect(screen.queryByTestId("v2-news-cat-scroll-pad")).toBeNull();
+    for (const id of [
+      "all",
+      "blockchain",
+      "market",
+      "defi",
+      "ai",
+      "regulation",
+      "sentiment"
+    ]) {
+      const chip = screen.getByTestId("v2-news-cat-" + id);
+      expect(chip).toBeTruthy();
+      expect(chip.className).toMatch(/min-h-\[44px\]/);
+    }
     expect(chips.compareDocumentPosition(screen.getByTestId("v2-news-masthead")) &
       Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
     expect(chips.compareDocumentPosition(screen.getByTestId("v2-news-search-label")) &
       Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
-
   it("shows V2 empty copy when the archive has no rows", async () => {
     await resetDb();
     await renderNews();
@@ -266,4 +275,45 @@ describe("NewsScreen editorial reader (#323)", () => {
       "No matching news."
     );
   });
+
+  it("omits category tag on General cards", async () => {
+    await resetDb();
+    await upsertNewsArticles([
+      article({
+        id: "general-1",
+        title: "Weekend headlines roundup for readers",
+        summary: "A general roundup with no topic keyword."
+      })
+    ]);
+    await renderNews();
+    const card = screen.getByTestId("v2-news-card");
+    expect(card.textContent).toMatch(/Weekend headlines roundup/);
+    expect(screen.queryByTestId("v2-news-card-tag")).toBeNull();
+  });
+
+
+  it("ingests fetched headlines into the archive when the feed returns items", async () => {
+    const newsMod = await import("@/components/terminal/news");
+    vi.mocked(newsMod.fetchNewsHeadlines).mockResolvedValueOnce({
+      items: [
+        {
+          id: "fetched-1",
+          sourceId: "coindesk",
+          title: "Fetched weekend headlines roundup exclusive",
+          url: "https://www.coindesk.com/fetched-1",
+          publishedAt: Date.now(),
+          excerpt: "from feed"
+        }
+      ],
+      usedRss2json: false,
+      missing: []
+    } as Awaited<ReturnType<typeof newsMod.fetchNewsHeadlines>>);
+    await resetDb();
+    await renderNews();
+    await waitFor(() => {
+      expect(screen.getByTestId("v2-news-list")).toBeTruthy();
+    });
+    expect(screen.getByText(/Fetched weekend headlines roundup/)).toBeTruthy();
+  });
+
 });
