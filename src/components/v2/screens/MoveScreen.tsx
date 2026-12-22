@@ -6,10 +6,12 @@
  */
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  formatUnits,
   getAddress,
   isAddress,
+  parseAbi,
   parseUnits,
   type Address,
   type Hex
@@ -88,8 +90,55 @@ export default function MoveScreen({
     hash: string;
     url: string | null;
   } | null>(null);
+  const [feeLoading, setFeeLoading] = useState(false);
+  // QR stored with the address it was generated for, so a QR is only shown
+  // next to the address it belongs to.
+  const [qr, setQr] = useState<{ address: string; url: string } | null>(null);
+  const [balanceWei, setBalanceWei] = useState<bigint | null>(null);
+  const [balanceKnown, setBalanceKnown] = useState(false);
+  const [nativeBalanceWei, setNativeBalanceWei] = useState<bigint | null>(null);
+  const amountOwnerRef = useRef<"send" | "swap" | null>(null);
 
   const action: V2MoveAction | null = moveAction;
+
+  // Opening Send/Swap from the hub after the other action starts with an empty Amount.
+  useEffect(() => {
+    if (action === "send" || action === "swap") {
+      if (amountOwnerRef.current && amountOwnerRef.current !== action) {
+        setAmount("");
+      }
+      amountOwnerRef.current = action;
+    }
+  }, [action]);
+
+  // Receive QR of the connected address only.
+  useEffect(() => {
+    let cancelled = false;
+    if (!walletAddress) {
+      setQr(null);
+      return;
+    }
+    const address = walletAddress;
+    void import("qrcode")
+      .then((QR) =>
+        QR.toDataURL(address, {
+          width: 180,
+          margin: 2,
+          color: { dark: "#000000", light: "#ffffff" },
+          errorCorrectionLevel: "M"
+        })
+      )
+      .then((url) => {
+        if (!cancelled) setQr({ address, url });
+      })
+      .catch(() => {
+        if (!cancelled) setQr(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [walletAddress]);
+
   const amountReady = !!amount && Number(amount) > 0;
   const recipientOk =
     !!recipient.trim() && isAddress(recipient.trim(), { strict: false });
@@ -99,73 +148,103 @@ export default function MoveScreen({
   useEffect(() => {
     setFee(null);
     setQuote(null);
-    if (!amountReady || !client || !walletAddress || !chain) return;
-    if (action !== "send" && action !== "swap") return;
+    if (!amountReady || !client || !walletAddress || !chain) {
+      setFeeLoading(false);
+      return;
+    }
+    if (action !== "send" && action !== "swap") {
+      setFeeLoading(false);
+      return;
+    }
+    if (action === "send" && !recipientOk) {
+      setFeeLoading(false);
+      return;
+    }
     let cancelled = false;
+    setFeeLoading(true);
     void (async () => {
-      if (action === "send") {
-        if (!recipientOk) return;
-        const to = getAddress(recipient.trim()) as Address;
-        const nativePriceUsd = await loadNativePriceUsd(chain);
-        if (cancelled) return;
-        if (isNativeSymbol(asset, chainId)) {
-          const valueWei = parseUnits(
-            amount,
-            chain.nativeCurrency.decimals ?? 18
-          );
-          const est = await estimateSendFee({
-            client,
-            account: walletAddress,
-            to,
-            valueWei,
-            nativeSymbol,
-            nativePriceUsd
-          });
-          if (!cancelled) setFee(est);
-        } else {
-          const tok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
-          if (!tok) {
-            if (!cancelled) {
-              setFee({
-                status: "unavailable",
-                label: "Fee estimate unavailable."
-              });
-            }
-            return;
-          }
-          const amountWei = parseUnits(amount, tok.decimals);
-          const est = await estimateErc20TransferFee({
-            client,
-            account: walletAddress,
-            token: tok.address as Address,
-            to,
-            amountWei,
-            nativeSymbol,
-            nativePriceUsd
-          });
-          if (!cancelled) setFee(est);
-        }
-        return;
-      }
-      const q = await quoteSwapRoute({
-        client,
-        chain,
-        tokenInSymbol: asset,
-        tokenOutSymbol: tokenOut,
-        amountIn: amount,
-        slippagePct: Number(slippage) || 0.5
-      });
-      if (cancelled) return;
-      setQuote(q);
       try {
-        const [gasPrice, nativePriceUsd] = await Promise.all([
-          client.getGasPrice(),
-          loadNativePriceUsd(chain)
-        ]);
+        if (action === "send") {
+          if (!recipientOk) return;
+          const to = getAddress(recipient.trim()) as Address;
+          const nativePriceUsd = await loadNativePriceUsd(chain);
+          if (cancelled) return;
+          if (isNativeSymbol(asset, chainId)) {
+            const valueWei = parseUnits(
+              amount,
+              chain.nativeCurrency.decimals ?? 18
+            );
+            const est = await estimateSendFee({
+              client,
+              account: walletAddress,
+              to,
+              valueWei,
+              nativeSymbol,
+              nativePriceUsd
+            });
+            if (!cancelled) {
+              setFee(est);
+              setFeeLoading(false);
+            }
+          } else {
+            const tok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
+            if (!tok) {
+              if (!cancelled) {
+                setFee({
+                  status: "unavailable",
+                  label: "Fee estimate unavailable."
+                });
+                setFeeLoading(false);
+              }
+              return;
+            }
+            const amountWei = parseUnits(amount, tok.decimals);
+            const est = await estimateErc20TransferFee({
+              client,
+              account: walletAddress,
+              token: tok.address as Address,
+              to,
+              amountWei,
+              nativeSymbol,
+              nativePriceUsd
+            });
+            if (!cancelled) {
+              setFee(est);
+              setFeeLoading(false);
+            }
+          }
+          return;
+        }
+        const q = await quoteSwapRoute({
+          client,
+          chain,
+          tokenInSymbol: asset,
+          tokenOutSymbol: tokenOut,
+          amountIn: amount,
+          slippagePct: Number(slippage) || 0.5
+        });
         if (cancelled) return;
-        setFee(swapFeeFromGasPrice(gasPrice, nativeSymbol, nativePriceUsd));
+        setQuote(q);
+        try {
+          const [gasPrice, nativePriceUsd] = await Promise.all([
+            client.getGasPrice(),
+            loadNativePriceUsd(chain)
+          ]);
+          if (cancelled) return;
+          setFee(swapFeeFromGasPrice(gasPrice, nativeSymbol, nativePriceUsd));
+          setFeeLoading(false);
+        } catch {
+          if (!cancelled) {
+            setFee({ status: "unavailable", label: "Fee estimate unavailable." });
+            setFeeLoading(false);
+          }
+        }
       } catch {
-        setFee({ status: "unavailable", label: "Fee estimate unavailable." });
+        // parseUnits throws on amounts like "1e-3", "+1", or " 1".
+        if (!cancelled) {
+          setFee({ status: "unavailable", label: "Fee estimate unavailable." });
+          setFeeLoading(false);
+        }
       }
     })();
     return () => {
@@ -187,10 +266,146 @@ export default function MoveScreen({
     walletAddress
   ]);
 
+  // Read real Send balance when amount is ready.
+  useEffect(() => {
+    setBalanceWei(null);
+    setNativeBalanceWei(null);
+    setBalanceKnown(false);
+    if (action !== "send" || !amountReady || !client || !walletAddress || !chain) {
+      return;
+    }
+    let cancelled = false;
+    void (async () => {
+      try {
+        const nativeBal = await client.getBalance({ address: walletAddress });
+        if (cancelled) return;
+        setNativeBalanceWei(nativeBal);
+        if (isNativeSymbol(asset, chainId)) {
+          setBalanceWei(nativeBal);
+          setBalanceKnown(true);
+          return;
+        }
+        const tok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
+        if (!tok) {
+          setBalanceKnown(false);
+          return;
+        }
+        const raw = (await client.readContract({
+          address: tok.address as Address,
+          abi: parseAbi([
+            "function balanceOf(address owner) view returns (uint256)"
+          ]),
+          functionName: "balanceOf",
+          args: [walletAddress]
+        })) as bigint;
+        if (cancelled) return;
+        setBalanceWei(raw);
+        setBalanceKnown(true);
+      } catch {
+        if (!cancelled) {
+          setBalanceWei(null);
+          setNativeBalanceWei(null);
+          setBalanceKnown(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [action, amount, amountReady, asset, chain, chainId, client, walletAddress]);
+
+  const insufficient = useMemo(() => {
+    if (action !== "send" || !amountReady || !balanceKnown || balanceWei == null || !chain) {
+      return null as null | { availableLabel: string };
+    }
+    try {
+      if (isNativeSymbol(asset, chainId)) {
+        const valueWei = parseUnits(amount, chain.nativeCurrency.decimals ?? 18);
+        let need = valueWei;
+        if (fee && fee.status === "ok") {
+          // fee.nativeAmount is a decimal string
+          const feeWei = parseUnits(
+            fee.nativeAmount,
+            chain.nativeCurrency.decimals ?? 18
+          );
+          need = valueWei + feeWei;
+        }
+        if (balanceWei < need) {
+          return {
+            availableLabel:
+              formatUnits(balanceWei, chain.nativeCurrency.decimals ?? 18) +
+              " " +
+              nativeSymbol
+          };
+        }
+        return null;
+      }
+      const tok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
+      if (!tok) return null;
+      const amountWei = parseUnits(amount, tok.decimals);
+      if (balanceWei < amountWei) {
+        return {
+          availableLabel:
+            formatUnits(balanceWei, tok.decimals) + " " + tok.symbol
+        };
+      }
+      // ERC-20: also block when native gas known insufficient
+      if (
+        fee &&
+        fee.status === "ok" &&
+        nativeBalanceWei != null
+      ) {
+        const feeWei = parseUnits(
+          fee.nativeAmount,
+          chain.nativeCurrency.decimals ?? 18
+        );
+        if (nativeBalanceWei < feeWei) {
+          return {
+            availableLabel:
+              formatUnits(balanceWei, tok.decimals) + " " + tok.symbol
+          };
+        }
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, [
+    action,
+    amount,
+    amountReady,
+    asset,
+    balanceKnown,
+    balanceWei,
+    chain,
+    chainId,
+    fee,
+    nativeBalanceWei,
+    nativeSymbol
+  ]);
+
+  const insufficientLabel = insufficient
+    ? "Insufficient balance. Available: " + insufficient.availableLabel + "."
+    : null;
+
   const feeEstimateLabel = useMemo(() => {
     if (!amountReady) return null;
-    return fee?.label ?? "Fee estimate unavailable.";
-  }, [amountReady, fee]);
+    if (action !== "send" && action !== "swap") return null;
+    if (action === "send" && !recipientOk) return null;
+    if (!client || !walletAddress || !chain) return null;
+    if (feeLoading) return "Estimating fee…";
+    if (fee) return fee.label;
+    return null;
+  }, [
+    action,
+    amountReady,
+    chain,
+    client,
+    fee,
+    feeLoading,
+    recipientOk,
+    walletAddress
+  ]);
 
   const quoteLabel = useMemo(() => {
     if (!amountReady || action !== "swap") return null;
@@ -199,7 +414,8 @@ export default function MoveScreen({
 
   const confirmDisabled =
     pending ||
-    (action === "send" && (!amountReady || !recipientOk)) ||
+    (action === "send" &&
+      (!amountReady || !recipientOk || !!insufficient)) ||
     (action === "swap" && (!amountReady || !quote || quote.status !== "ok"));
 
   const onConfirm = useCallback(async () => {
@@ -415,12 +631,25 @@ export default function MoveScreen({
         </button>
         <h2 className={"text-base font-bold " + theme.primary}>Receive</h2>
         {chainSelect}
-        <div className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-4"}>
+        <div className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-4 w-full max-w-full min-w-0"}>
           <div className={"text-[10px] uppercase tracking-widest " + theme.muted}>
             Deposit address
           </div>
+          {walletAddress && qr && qr.address === walletAddress ? (
+            <div className="mt-3 flex justify-center">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={qr.url}
+                width={180}
+                height={180}
+                alt={"QR code for deposit address " + walletAddress}
+                data-testid="v2-receive-qr"
+                className="bg-white rounded-sm"
+              />
+            </div>
+          ) : null}
           <div
-            className="font-mono text-xs break-all mt-1"
+            className="font-mono text-[11px] mt-2 whitespace-nowrap overflow-x-auto max-w-full"
             data-testid="v2-receive-address"
           >
             {walletAddress || "—"}
@@ -522,6 +751,11 @@ export default function MoveScreen({
           {feeEstimateLabel}
         </p>
       )}
+      {insufficientLabel && (
+        <p className={"text-[11px] " + theme.warn} data-testid="v2-move-insufficient">
+          {insufficientLabel}
+        </p>
+      )}
       {action === "swap" && quoteLabel && (
         <p className={"text-[11px] " + theme.muted} data-testid="v2-move-quote">
           {quoteLabel}
@@ -567,13 +801,21 @@ export default function MoveScreen({
                   : "Min out: unavailable (" + tokenOut + ")"}
               </div>
               <div className={"text-[11px] " + theme.muted}>
-                {feeEstimateLabel || "Fee estimate unavailable."} · Slippage{" "}
+                {feeEstimateLabel ? feeEstimateLabel + " · " : ""}Slippage{" "}
                 {slippage}%
               </div>
             </>
           )}
           {action === "send" && feeEstimateLabel && (
             <div className={"text-[11px] " + theme.muted}>{feeEstimateLabel}</div>
+          )}
+          {action === "send" && insufficientLabel && (
+            <div
+              className={"text-[11px] " + theme.warn}
+              data-testid="v2-move-confirm-insufficient"
+            >
+              {insufficientLabel}
+            </div>
           )}
           {txError ? (
             <p

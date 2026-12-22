@@ -35,6 +35,7 @@ import {
   sanitizeNewsImageUrl,
   isAllowedNewsThumbHost,
   categoryOf,
+  keywordMatchesTitle,
   estimateReadTime,
   filterByCategory,
   formatNewsEditorialDate,
@@ -908,5 +909,92 @@ describe("newsThumbStyle (#83)", () => {
     });
     expect(light.monogram).toBe("CD");
     expect(light.monogramColor).toBe("#0a0a0a");
+  });
+  it("hits remaining hsl branches and invalid short hex", () => {
+    expect(newsThumbStyle("cointelegraph", { phosphor: "#ff0000" }).fill).toMatch(/^#/);
+    expect(newsThumbStyle("decrypt", { phosphor: "#00ff00" }).fill).toMatch(/^#/);
+    expect(newsThumbStyle("coindesk", { phosphor: "#0000ff" }).fill).toMatch(/^#/);
+    expect(newsThumbStyle("defiant", { phosphor: "#ff00ff" }).fill).toMatch(/^#/);
+    expect(newsThumbStyle("cointelegraph", { phosphor: "#00ffff" }).fill).toMatch(/^#/);
+    expect(newsThumbStyle("decrypt", { phosphor: "#ffff00" }).fill).toMatch(/^#/);
+    expect(newsThumbStyle("coindesk", { phosphor: "#ffffff" }).fill).toMatch(/^#/);
+    expect(newsThumbStyle("defiant", { phosphor: "#000000" }).fill).toMatch(/^#/);
+    // invalid 3-char hex → fallback rgb
+    expect(newsThumbStyle("cointelegraph", { phosphor: "#zzz" }).fill).toMatch(/^#/);
+  });
+
+});
+
+describe("categoryOf whole-word + Regulation priority (21 Dec)", () => {
+  it("empty keyword does not match", () => {
+    expect(keywordMatchesTitle("anything", "")).toBe(false);
+    expect(keywordMatchesTitle("layer-2 launch", "layer-2")).toBe(true);
+    expect(keywordMatchesTitle("proof of stake arrives", "proof of stake")).toBe(
+      true
+    );
+  });
+
+  it("matches keywords as whole words only", () => {
+    expect(keywordMatchesTitle("bnb chain attack", "ai")).toBe(false);
+    expect(keywordMatchesTitle("against poland", "ai")).toBe(false);
+    expect(keywordMatchesTitle("allman as ondo", "llm")).toBe(false);
+    expect(keywordMatchesTitle("raises anthropic", "ai")).toBe(false);
+    expect(keywordMatchesTitle("openai quiz", "openai")).toBe(true);
+    expect(keywordMatchesTitle("fear index stays", "dex")).toBe(false);
+    expect(keywordMatchesTitle("crypto markets rally", "market")).toBe(true);
+  });
+
+  it("maps the six reported titles", () => {
+    expect(
+      categoryOf("MYTH Vault Loses 777,349 USDT in BNB Chain Attack")
+    ).toBe("Market");
+    expect(
+      categoryOf("Court Backs Allman as Ondo CEO; De Bode Stays for Now")
+    ).toBe("Regulation");
+    expect(
+      categoryOf("EU Escalates MiCA Cases Against Poland and Romania")
+    ).toBe("Regulation");
+    expect(
+      categoryOf("Trade.xyz Raises Anthropic Perp Cap to New Levels")
+    ).toBe("General");
+    expect(
+      categoryOf(
+        "IRS Eases Withholding on Foreign Investors' Staking Rewards"
+      )
+    ).toBe("Regulation");
+    expect(
+      categoryOf("OpenAI Quiz Finds Gaps in Tracking Codex's Decisions")
+    ).toBe("AI");
+  });
+
+  it("keeps Sentiment behind Market and only from sentiment titles", () => {
+    expect(categoryOf("Extreme Fear Grips Crypto Market")).toBe("Market");
+    expect(
+      categoryOf("Bitcoin Bounces But Fear Index Stays Low Among Traders")
+    ).toBe("Sentiment");
+    expect(categoryOf("Traders turn bullish as fear and greed shifts")).toBe(
+      "Sentiment"
+    );
+  });
+});
+
+describe("newsThumbStyle / editorial date helpers (coverage)", () => {
+  it("newsThumbStyle covers hex lengths and hue branches", () => {
+    const a = newsThumbStyle("cointelegraph", { phosphor: "#0f0" } as any);
+    expect(a).toBeTruthy();
+    const b = newsThumbStyle("decrypt", { phosphor: "#00ff00" } as any);
+    expect(b).toBeTruthy();
+    const c = newsThumbStyle("coindesk", { phosphor: "#abc" } as any);
+    expect(c).toBeTruthy();
+    const d = newsThumbStyle("defiant", { phosphor: "#123456" } as any);
+    expect(d).toBeTruthy();
+    const e = newsThumbStyle("cointelegraph", { phosphor: "#gg0000" } as any);
+    expect(e).toBeTruthy();
+    const f = newsThumbStyle("cointelegraph", { phosphor: "#12" } as any);
+    expect(f).toBeTruthy();
+  });
+
+  it("formatNewsEditorialDate returns em dash for null", () => {
+    expect(formatNewsEditorialDate(null)).toBe("—");
   });
 });

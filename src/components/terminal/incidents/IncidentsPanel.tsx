@@ -58,6 +58,67 @@ function formatIncidentDate(iso: string): string {
   }
 }
 
+type IncidentSource = Incident["sources"][number];
+
+/** Publisher prefix at the start of a stored title (before em dash / hyphen). */
+function sourcePublisher(title: string): string | null {
+  const t = String(title || "").trim();
+  const m = t.match(/^(.+?)\s+[—–-]\s+/);
+  const p = m?.[1]?.trim();
+  return p || null;
+}
+
+/** Distinct short fragment for multi-source labels (e.g. Part 1 / Part 2). */
+function sourceDistinctPart(title: string): string | null {
+  const t = String(title || "");
+  const part = t.match(/\bPart\s+(\d+)\b/i);
+  if (part) return "Part " + part[1];
+  return null;
+}
+
+/** Visible cite labels from stored titles / order. Collapse duplicate URLs. */
+export function sourceCiteLabels(
+  sources: IncidentSource[]
+): { source: IncidentSource; label: string }[] {
+  const seenUrls = new Set<string>();
+  const unique: IncidentSource[] = [];
+  for (const s of sources) {
+    const url = String(s.url || "");
+    if (!url || seenUrls.has(url)) continue;
+    seenUrls.add(url);
+    unique.push(s);
+  }
+  if (!unique.length) return [];
+  if (unique.length === 1) {
+    return [{ source: unique[0], label: "[source]" }];
+  }
+
+  const publishers = unique.map((s) => sourcePublisher(s.title));
+  const pubsDistinct =
+    publishers.every((p) => !!p) && new Set(publishers).size === unique.length;
+  if (pubsDistinct) {
+    return unique.map((s, i) => ({
+      source: s,
+      label: "[source: " + publishers[i] + "]"
+    }));
+  }
+
+  const parts = unique.map((s) => sourceDistinctPart(s.title));
+  const partsDistinct =
+    parts.every((p) => !!p) && new Set(parts).size === unique.length;
+  if (partsDistinct) {
+    return unique.map((s, i) => ({
+      source: s,
+      label: "[source: " + parts[i] + "]"
+    }));
+  }
+
+  return unique.map((s, i) => ({
+    source: s,
+    label: "[source " + (i + 1) + "]"
+  }));
+}
+
 function SourceCite({
   theme,
   ids,
@@ -65,25 +126,28 @@ function SourceCite({
 }: {
   theme: ThemeConfig;
   ids: string[];
-  byId: Map<string, Incident["sources"][number]>;
+  byId: Map<string, IncidentSource>;
 }) {
-  const links = ids
+  const resolved = ids
     .map((id) => byId.get(id))
-    .filter((s): s is Incident["sources"][number] => !!s);
+    .filter((s): s is IncidentSource => !!s);
+  const links = sourceCiteLabels(resolved);
   if (!links.length) return null;
   return (
     <span className={`inline-flex flex-wrap gap-x-1.5 gap-y-0.5 ml-1 align-baseline`}>
-      {links.map((s) => (
+      {links.map(({ source: s, label }) => (
         <a
           key={s.id}
           href={s.url}
           target="_blank"
           rel="noopener noreferrer"
+          aria-label={s.title}
+          title={s.title}
           className={`underline break-all [overflow-wrap:anywhere] ${theme.muted} ${TOUCH} inline-flex items-center text-[10px]`}
           data-testid={`incident-source-${s.id}`}
           onClick={(e) => e.stopPropagation()}
         >
-          [source]
+          {label}
         </a>
       ))}
     </span>

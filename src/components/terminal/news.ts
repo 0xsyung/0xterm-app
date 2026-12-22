@@ -725,7 +725,11 @@ const CATEGORY_KEYWORDS: ReadonlyArray<{
       "tax",
       "taxes",
       "aml",
-      "kyc"
+      "kyc",
+      "mica",
+      "irs",
+      "withholding",
+      "sanctions"
     ]
   },
   {
@@ -788,11 +792,57 @@ const CATEGORY_KEYWORDS: ReadonlyArray<{
   }
 ];
 
-/** Title → topic bucket. General when nothing matches. */
+/**
+ * Whole-word / whole-phrase match (case-insensitive). A keyword inside another
+ * word does not match. Simple plurals (keyword + "s") still match.
+ */
+export const keywordMatchesTitle = (titleLower: string, keyword: string): boolean => {
+  const k = String(keyword || "").toLowerCase().trim();
+  if (!k) return false;
+  const escaped = k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Non-alphanumeric boundaries so "ai" does not match inside "chain" / "against".
+  const re = new RegExp(
+    "(?:^|[^a-z0-9])" + escaped + "s?(?:[^a-z0-9]|$)",
+    "i"
+  );
+  return re.test(titleLower);
+};
+
+/** Regulation terms that win over an earlier Blockchain / DeFi / AI match. */
+const REGULATION_PRIORITY_KEYWORDS = new Set([
+  "mica",
+  "irs",
+  "withholding",
+  "sec",
+  "court",
+  "tax",
+  "taxes",
+  "lawsuit",
+  "ruling",
+  "sued",
+  "sanctions",
+  "compliance",
+  "aml",
+  "kyc"
+]);
+
+/** Title → topic bucket. General when nothing matches. Whole-word keywords. */
 export const categoryOf = (title: string): NewsCategory => {
   const t = String(title || "").toLowerCase();
+  const regulation = CATEGORY_KEYWORDS.find((r) => r.category === "Regulation");
+  if (
+    regulation &&
+    regulation.keywords.some(
+      (k) =>
+        REGULATION_PRIORITY_KEYWORDS.has(k) && keywordMatchesTitle(t, k)
+    )
+  ) {
+    return "Regulation";
+  }
   for (const rule of CATEGORY_KEYWORDS) {
-    if (rule.keywords.some((k) => t.includes(k))) return rule.category;
+    if (rule.keywords.some((k) => keywordMatchesTitle(t, k))) {
+      return rule.category;
+    }
   }
   return "General";
 };

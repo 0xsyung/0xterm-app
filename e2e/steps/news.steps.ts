@@ -36,23 +36,29 @@ Then("the News surface renders without crash", async ({ page }) => {
 });
 
 Then(
-  "NEWS category chips scroll horizontally so DeFi is reachable",
+  "NEWS category chips are all visible at 390 without sideways scroll",
   async ({ page }) => {
     const chipRow = page.getByTestId("v2-news-category-tabs");
     await expect(chipRow).toBeVisible({ timeout: 30_000 });
-    await expect(chipRow.getByTestId("v2-news-cat-all")).toBeVisible();
-    const defi = chipRow.getByTestId("v2-news-cat-defi");
-    await expect(defi).toBeAttached();
-
+    const ids = [
+      "all",
+      "blockchain",
+      "market",
+      "defi",
+      "ai",
+      "regulation",
+      "sentiment"
+    ] as const;
+    for (const id of ids) {
+      const chip = chipRow.getByTestId(`v2-news-cat-${id}`);
+      await expect(chip).toBeVisible();
+      await expect(chip).toBeInViewport();
+    }
     const metrics = await chipRow.evaluate((el: HTMLElement) => ({
       scrollWidth: el.scrollWidth,
       clientWidth: el.clientWidth
     }));
-    expect(metrics.scrollWidth).toBeGreaterThan(metrics.clientWidth);
-
-    await defi.scrollIntoViewIfNeeded();
-    await expect(defi).toBeInViewport();
-    await expect(defi).toHaveText(/DeFi/i);
+    expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
   }
 );
 

@@ -130,12 +130,14 @@ function NewsCard({
         theme={theme}
         imageUrl={article.imageUrl || null}
       />
-      <span
-        className={`inline-block uppercase text-[10px] px-1.5 py-0.5 border ${theme.border} ${theme.muted} tracking-wide`}
-        data-testid="v2-news-card-tag"
-      >
-        {cat}
-      </span>
+      {cat !== "General" ? (
+        <span
+          className={`inline-block uppercase text-[10px] px-1.5 py-0.5 border ${theme.border} ${theme.muted} tracking-wide`}
+          data-testid="v2-news-card-tag"
+        >
+          {cat}
+        </span>
+      ) : null}
       <div className={titleClass}>{article.title}</div>
       <div
         className={`text-[11px] ${theme.muted} tabular-nums`}
@@ -230,14 +232,14 @@ export default function NewsScreen({ theme }: { theme: ThemeConfig }) {
         </p>
       </header>
       {/*
-        Category chips — horizontal scroll on ~390 so DeFi+ stay reachable
-        (PR-A / Frank regression lock; mirrors V1 NewsReader taxonomy).
+        Category chips — wrap at ~390 so all seven stay visible (21 Dec lock;
+        supersedes #323 horizontal-scroll-only detail; mirrors Holdings wrap).
       */}
       <div
         role="tablist"
         aria-label="News categories"
         data-testid="v2-news-category-tabs"
-        className="flex items-center gap-1 overflow-x-auto overscroll-x-contain [scrollbar-width:thin] w-full min-w-0"
+        className="flex flex-wrap items-center gap-1 w-full min-w-0"
       >
         {NEWS_READER_CATEGORIES.map((pill) => {
           const active = category === pill;
@@ -249,7 +251,7 @@ export default function NewsScreen({ theme }: { theme: ThemeConfig }) {
               aria-selected={active}
               data-testid={`v2-news-cat-${pill.toLowerCase()}`}
               onClick={() => setCategory(pill)}
-              className={`shrink-0 min-h-[44px] px-3 text-[10px] uppercase tracking-widest whitespace-nowrap border ${theme.rounded} ${BTN_TOUCH} ${
+              className={`min-h-[44px] px-3 text-[10px] uppercase tracking-widest whitespace-nowrap border ${theme.rounded} ${BTN_TOUCH} ${
                 active
                   ? "font-bold border-transparent"
                   : `${theme.border} ${theme.muted} bg-transparent`
@@ -264,11 +266,6 @@ export default function NewsScreen({ theme }: { theme: ThemeConfig }) {
             </button>
           );
         })}
-        <span
-          aria-hidden
-          className="shrink-0 w-3 h-11"
-          data-testid="v2-news-cat-scroll-pad"
-        />
       </div>
       <label
         className={fieldLabelClass()}
