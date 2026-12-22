@@ -91,7 +91,9 @@ export default function MoveScreen({
     url: string | null;
   } | null>(null);
   const [feeLoading, setFeeLoading] = useState(false);
-  const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
+  // QR stored with the address it was generated for, so a QR is only shown
+  // next to the address it belongs to.
+  const [qr, setQr] = useState<{ address: string; url: string } | null>(null);
   const [balanceWei, setBalanceWei] = useState<bigint | null>(null);
   const [balanceKnown, setBalanceKnown] = useState(false);
   const [nativeBalanceWei, setNativeBalanceWei] = useState<bigint | null>(null);
@@ -113,14 +115,13 @@ export default function MoveScreen({
   useEffect(() => {
     let cancelled = false;
     if (!walletAddress) {
-      setQrDataUrl(null);
+      setQr(null);
       return;
     }
-    // Drop the previous address's QR while the new one is generated.
-    setQrDataUrl(null);
+    const address = walletAddress;
     void import("qrcode")
       .then((QR) =>
-        QR.toDataURL(walletAddress, {
+        QR.toDataURL(address, {
           width: 180,
           margin: 2,
           color: { dark: "#000000", light: "#ffffff" },
@@ -128,10 +129,10 @@ export default function MoveScreen({
         })
       )
       .then((url) => {
-        if (!cancelled) setQrDataUrl(url);
+        if (!cancelled) setQr({ address, url });
       })
       .catch(() => {
-        if (!cancelled) setQrDataUrl(null);
+        if (!cancelled) setQr(null);
       });
     return () => {
       cancelled = true;
@@ -634,11 +635,11 @@ export default function MoveScreen({
           <div className={"text-[10px] uppercase tracking-widest " + theme.muted}>
             Deposit address
           </div>
-          {walletAddress && qrDataUrl ? (
+          {walletAddress && qr && qr.address === walletAddress ? (
             <div className="mt-3 flex justify-center">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={qrDataUrl}
+                src={qr.url}
                 width={180}
                 height={180}
                 alt={"QR code for deposit address " + walletAddress}

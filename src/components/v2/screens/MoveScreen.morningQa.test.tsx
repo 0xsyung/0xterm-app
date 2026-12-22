@@ -12,7 +12,7 @@ import {
   waitFor
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, type ReactNode } from "react";
 import { FINANCE_THEME } from "../theme";
 import { V2Provider, useV2 } from "../V2Context";
 
@@ -118,6 +118,39 @@ function moveTree(action: "send" | "swap" | "receive" | null) {
 
 function renderMove(action: "send" | "swap" | "receive" | null) {
   return render(moveTree(action));
+}
+
+// Records the committed Receive DOM in useLayoutEffect, which runs after the
+// commit and before passive effects (useEffect). That is the first paint a
+// user sees after the connected address changes.
+type ReceiveCommit = { address: string; qrSrc: string | null; qrAlt: string | null };
+const receiveCommits: ReceiveCommit[] = [];
+
+function ReceiveCommitProbe() {
+  useLayoutEffect(() => {
+    const addr = document.querySelector('[data-testid="v2-receive-address"]');
+    if (!addr) return;
+    const img = document.querySelector(
+      '[data-testid="v2-receive-qr"]'
+    ) as HTMLImageElement | null;
+    receiveCommits.push({
+      address: addr.textContent || "",
+      qrSrc: img ? img.getAttribute("src") : null,
+      qrAlt: img ? img.getAttribute("alt") : null
+    });
+  });
+  return null;
+}
+
+function moveTreeWithProbe(action: "send" | "swap" | "receive" | null) {
+  return (
+    <V2Provider>
+      <Seed action={action}>
+        <MoveScreen theme={FINANCE_THEME} isConnected onConnect={vi.fn()} />
+        <ReceiveCommitProbe />
+      </Seed>
+    </V2Provider>
+  );
 }
 
 function change(id: string, value: string) {
@@ -614,6 +647,68 @@ describe("MoveScreen 21 Dec morning QA", () => {
       expect(screen.queryByTestId("v2-receive-qr")).toBeNull()
     );
     expect(screen.getByTestId("v2-receive-address").textContent).toBe("—");
+  });
+
+
+  it("does not show the previous Receive QR on the first commit after the connected address changes", async () => {
+    receiveCommits.length = 0;
+    const view = render(moveTreeWithProbe("receive"));
+    const first = (await waitFor(() =>
+      screen.getByTestId("v2-receive-qr")
+    )) as HTMLImageElement;
+    const firstSrc = first.getAttribute("src");
+    expect(firstSrc).toContain("QR-" + WALLET.slice(0, 8));
+
+    qrMock.hold = true;
+    const before = receiveCommits.length;
+    account.address = WALLET_B;
+    view.rerender(moveTreeWithProbe("receive"));
+    await waitFor(() => expect(qrMock.pending.length).toBe(1));
+
+    const afterSwitch = receiveCommits
+      .slice(before)
+      .filter((c) => c.address.toLowerCase() === WALLET_B);
+    expect(afterSwitch.length).toBeGreaterThan(0);
+    // Every commit that shows the new address, including the first one
+    // before passive effects run, must not show the previous address's QR.
+    for (const c of afterSwitch) {
+      expect(c.qrSrc).not.toBe(firstSrc);
+      if (c.qrSrc !== null) {
+        expect(c.qrAlt?.toLowerCase()).toContain(WALLET_B);
+      }
+    }
+    expect(afterSwitch[0].qrSrc).toBeNull();
+
+    await act(async () => {
+      qrMock.pending[0].resolve("data:image/png;base64,QR-B");
+    });
+    const second = (await waitFor(() =>
+      screen.getByTestId("v2-receive-qr")
+    )) as HTMLImageElement;
+    expect(second.getAttribute("src")).toBe("data:image/png;base64,QR-B");
+    const shown = receiveCommits.filter((c) => c.qrSrc !== null);
+    for (const c of shown) {
+      // A rendered QR is always tied to the address shown beside it.
+      const owner = c.qrSrc === "data:image/png;base64,QR-B" ? WALLET_B : WALLET;
+      expect(c.address.toLowerCase()).toBe(owner);
+      expect(c.qrAlt?.toLowerCase()).toBe(
+        ("QR code for deposit address " + c.address).toLowerCase()
+      );
+    }
+  });
+
+  it("shows no Receive QR on the first commit after the address goes away", async () => {
+    receiveCommits.length = 0;
+    const view = render(moveTreeWithProbe("receive"));
+    await waitFor(() => screen.getByTestId("v2-receive-qr"));
+    const before = receiveCommits.length;
+    account.address = undefined;
+    view.rerender(moveTreeWithProbe("receive"));
+    const gone = receiveCommits.slice(before).filter((c) => c.address === "—");
+    expect(gone.length).toBeGreaterThan(0);
+    for (const c of gone) {
+      expect(c.qrSrc).toBeNull();
+    }
   });
 
 });
