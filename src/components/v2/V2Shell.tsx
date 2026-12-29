@@ -40,7 +40,7 @@ import {
 } from "./staleSession";
 
 /** Background holdings retry interval while holdings is in error. */
-const HOLDINGS_RETRY_MS = 15_000;
+const HOLDINGS_RETRY_MS = 5_000;
 
 function V2ShellInner() {
   const theme = getV2Theme();
@@ -190,7 +190,7 @@ function V2ShellInner() {
     }
   }, [nav, isConnected, address, startHoldingsLoad]);
 
-  // Background retry at least every 15 seconds while connected and in error,
+  // Background retry every 5 seconds, start to start, while connected and in error,
   // whichever screen is open. Stops once holdings loads (status leaves error).
   useEffect(() => {
     if (!isConnected || !address || holdingsStatus !== "error") return;

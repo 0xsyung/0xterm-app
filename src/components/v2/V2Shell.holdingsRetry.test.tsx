@@ -178,7 +178,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
   it("staying on Holdings shows the rows after the background interval", async () => {
     await renderInError();
     loadV2HoldingsMock.mockResolvedValue([WETH]);
-    await advance(14_999);
+    await advance(4_999);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(1);
     expectErrorScreen();
     await advance(1);
@@ -191,7 +191,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     await renderInError();
     goTo("news");
     loadV2HoldingsMock.mockResolvedValue([WETH]);
-    await advance(15_000);
+    await advance(5_000);
     await flush();
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     goTo("holdings");
@@ -205,7 +205,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     await renderInError();
     loadV2HoldingsMock.mockRejectedValue(new Error("still down"));
     for (let i = 0; i < 3; i++) {
-      await advance(15_000);
+      await advance(5_000);
       await flush();
       expectErrorScreen();
     }
@@ -230,10 +230,10 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     await renderInError();
     const d = deferred();
     loadV2HoldingsMock.mockReturnValue(d.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     // Interval ticks and tab returns while the retry is still running.
-    await advance(45_000);
+    await advance(15_000);
     goTo("pnl");
     goTo("holdings");
     goTo("move");
@@ -249,7 +249,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
     // After it settles, the next interval retries again.
     loadV2HoldingsMock.mockResolvedValue([WETH]);
-    await advance(15_000);
+    await advance(5_000);
     await flush();
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(4);
     expectRows();
@@ -258,7 +258,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
   it("stops the background retry once holdings has loaded, and does not refresh loaded holdings", async () => {
     await renderInError();
     loadV2HoldingsMock.mockResolvedValue([WETH]);
-    await advance(15_000);
+    await advance(5_000);
     await flush();
     expectRows();
     await advance(60_000);
@@ -289,7 +289,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
       "Holdings unavailable."
     );
     loadV2HoldingsMock.mockResolvedValue([WETH]);
-    await advance(15_000);
+    await advance(5_000);
     await flush();
     expect(screen.queryByTestId("v2-pnl-basis-unavailable")).toBeNull();
     expect(screen.getByTestId("v2-pnl-basis").textContent).toContain("WETH");
@@ -299,7 +299,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     const view = await renderInError();
     const d = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(d.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     accountState = { address: undefined, isConnected: false, chainId: undefined };
     view.rerender(<V2Shell />);
@@ -314,7 +314,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     const view = await renderInError();
     const stale = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(stale.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     const fresh = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(fresh.promise);
@@ -340,7 +340,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     const view = await renderInError();
     const stale = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(stale.promise);
-    await advance(15_000);
+    await advance(5_000);
     const fresh = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(fresh.promise);
     accountState = { ...accountState, chainId: 42161 };
@@ -367,7 +367,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     goTo("pnl");
     const d = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(d.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     // Return while the background retry is still running: no overlapping load.
     goTo("holdings");
@@ -380,7 +380,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     d.reject(new Error("still down"));
     await flush();
     // The queued return retry starts when the in-flight retry ends, well
-    // before the next 15 second tick.
+    // before the next 5 second tick.
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
     expectErrorScreen();
     queued.resolve([WETH]);
@@ -397,7 +397,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     goTo("news");
     const d = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(d.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     goTo("holdings");
     await flush();
@@ -409,7 +409,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
     expectErrorScreen();
     // No further immediate retry: the queue is consumed once.
-    await advance(14_999);
+    await advance(4_999);
     await flush();
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
     expectErrorScreen();
@@ -425,7 +425,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     goTo("move");
     const d = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(d.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     goTo("holdings");
     await flush();
@@ -447,10 +447,10 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     await renderInError();
     const d = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(d.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     // Staying on Holdings, and interval ticks while the retry runs, are not a return.
-    await advance(30_000);
+    await advance(10_000);
     d.reject(new Error("still down"));
     await flush();
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
@@ -460,7 +460,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     goTo("pnl");
     const d2 = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(d2.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
     d2.reject(new Error("still down"));
     await flush();
@@ -472,7 +472,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     goTo("pnl");
     const d = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(d.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     goTo("holdings");
     await flush();
@@ -491,7 +491,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     goTo("pnl");
     const stale = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(stale.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     goTo("holdings");
     await flush();
@@ -518,7 +518,7 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     goTo("reports");
     const stale = deferred();
     loadV2HoldingsMock.mockReturnValueOnce(stale.promise);
-    await advance(15_000);
+    await advance(5_000);
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
     goTo("holdings");
     await flush();
@@ -533,6 +533,40 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     stale.reject(new Error("still down"));
     await flush();
     expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    expectRows();
+  });
+
+  it("measures 5 seconds from start to start and skips ticks while a retry is running", async () => {
+    await renderInError();
+    const d = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(d.promise);
+    await advance(5_000);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+
+    // Skipped ticks at 5 and 10 seconds after this retry started.
+    await advance(12_000);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    expectErrorScreen();
+    d.reject(new Error("still down"));
+    await flush();
+    // Ending a failed retry does not start another one or restart the interval.
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    expectErrorScreen();
+
+    await advance(2_999);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    loadV2HoldingsMock.mockRejectedValueOnce(new Error("still down"));
+    await advance(1);
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    expectErrorScreen();
+
+    await advance(4_999);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    loadV2HoldingsMock.mockResolvedValueOnce([WETH]);
+    await advance(1);
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(4);
     expectRows();
   });
 
