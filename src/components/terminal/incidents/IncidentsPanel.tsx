@@ -407,7 +407,7 @@ function IncidentDetail({
                 href={s.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className={`text-[11px] md:text-xs underline break-all [overflow-wrap:anywhere] ${theme.primary} ${TOUCH} py-2`}
+                className={`text-[11px] md:text-xs underline ${theme.primary} ${TOUCH} py-2`}
               >
                 {s.title}
               </a>
