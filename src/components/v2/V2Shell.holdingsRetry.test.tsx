@@ -244,11 +244,14 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     d.reject(new Error("still down"));
     await flush();
     expectErrorScreen();
+    // The returns to Holdings were skipped while this retry ran, so the
+    // queued return retry starts as soon as it fails.
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
     // After it settles, the next interval retries again.
     loadV2HoldingsMock.mockResolvedValue([WETH]);
     await advance(15_000);
     await flush();
-    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(4);
     expectRows();
   });
 
@@ -358,4 +361,179 @@ describe("V2Shell holdings error recovery (29 Dec item 1)", () => {
     ).map((b) => b.textContent ?? "");
     expect(buttons.some((t) => /retry/i.test(t))).toBe(false);
   });
+
+  it("a return to Holdings skipped while a retry is in flight retries as soon as that retry fails", async () => {
+    await renderInError();
+    goTo("pnl");
+    const d = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(d.promise);
+    await advance(15_000);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    // Return while the background retry is still running: no overlapping load.
+    goTo("holdings");
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    expectErrorScreen();
+
+    const queued = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(queued.promise);
+    d.reject(new Error("still down"));
+    await flush();
+    // The queued return retry starts when the in-flight retry ends, well
+    // before the next 15 second tick.
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    expectErrorScreen();
+    queued.resolve([WETH]);
+    await flush();
+    expectRows();
+    // Recovered: background retry stops.
+    await advance(60_000);
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("a queued return retry that fails keeps Holdings unavailable. with — and waits for the next tick", async () => {
+    await renderInError();
+    goTo("news");
+    const d = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(d.promise);
+    await advance(15_000);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    goTo("holdings");
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+
+    loadV2HoldingsMock.mockRejectedValueOnce(new Error("still down"));
+    d.reject(new Error("still down"));
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    expectErrorScreen();
+    // No further immediate retry: the queue is consumed once.
+    await advance(14_999);
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    expectErrorScreen();
+    loadV2HoldingsMock.mockResolvedValueOnce([WETH]);
+    await advance(1);
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(4);
+    expectRows();
+  });
+
+  it("a successful in-flight retry does not start the skipped return retry", async () => {
+    await renderInError();
+    goTo("move");
+    const d = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(d.promise);
+    await advance(15_000);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    goTo("holdings");
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    expectErrorScreen();
+    d.resolve([WETH]);
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    expectRows();
+    await advance(60_000);
+    goTo("reports");
+    goTo("holdings");
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    expectRows();
+  });
+
+  it("a failed background retry does not retry at once when the user did not return to Holdings", async () => {
+    await renderInError();
+    const d = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(d.promise);
+    await advance(15_000);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    // Staying on Holdings, and interval ticks while the retry runs, are not a return.
+    await advance(30_000);
+    d.reject(new Error("still down"));
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    expectErrorScreen();
+
+    // Same while another screen is open.
+    goTo("pnl");
+    const d2 = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(d2.promise);
+    await advance(15_000);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    d2.reject(new Error("still down"));
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+  });
+
+  it("a queued return retry does not run after disconnect", async () => {
+    const view = await renderInError();
+    goTo("pnl");
+    const d = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(d.promise);
+    await advance(15_000);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    goTo("holdings");
+    await flush();
+    accountState = { address: undefined, isConnected: false, chainId: undefined };
+    view.rerender(<V2Shell />);
+    await flush();
+    d.reject(new Error("still down"));
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("v2-holdings-connect")).toBeTruthy();
+    expect(screen.queryByTestId("v2-holdings-list")).toBeNull();
+  });
+
+  it("a queued return retry does not run after an address change", async () => {
+    const view = await renderInError();
+    goTo("pnl");
+    const stale = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(stale.promise);
+    await advance(15_000);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    goTo("holdings");
+    await flush();
+    const fresh = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(fresh.promise);
+    accountState = {
+      ...accountState,
+      address: "0x2222222222222222222222222222222222222222"
+    };
+    view.rerender(<V2Shell />);
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    fresh.reject(new Error("rpc down"));
+    await flush();
+    stale.reject(new Error("still down"));
+    await flush();
+    // The stale failure must not start the queued return retry.
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    expectErrorScreen();
+  });
+
+  it("a queued return retry does not run after a chain change", async () => {
+    const view = await renderInError();
+    goTo("reports");
+    const stale = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(stale.promise);
+    await advance(15_000);
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(2);
+    goTo("holdings");
+    await flush();
+    const fresh = deferred();
+    loadV2HoldingsMock.mockReturnValueOnce(fresh.promise);
+    accountState = { ...accountState, chainId: 42161 };
+    view.rerender(<V2Shell />);
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    fresh.resolve([WETH]);
+    await flush();
+    stale.reject(new Error("still down"));
+    await flush();
+    expect(loadV2HoldingsMock).toHaveBeenCalledTimes(3);
+    expectRows();
+  });
+
 });

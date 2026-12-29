@@ -90,6 +90,13 @@ function V2ShellInner() {
   const holdingsLoadIdRef = useRef(0);
   const holdingsInFlightRef = useRef(false);
   const holdingsStatusRef = useRef<V2HoldingsStatus>("idle");
+  // Set when a return to Holdings was skipped because a retry was already
+  // running. If that retry then fails, the return retry runs when it ends
+  // instead of waiting for the next background tick.
+  const holdingsReturnRetryQueuedRef = useRef(false);
+  const startHoldingsLoadRef = useRef<
+    ((kind: "initial" | "retry") => void) | null
+  >(null);
 
   const updateHoldingsStatus = useCallback((next: V2HoldingsStatus) => {
     holdingsStatusRef.current = next;
@@ -104,6 +111,7 @@ function V2ShellInner() {
         if (holdingsStatusRef.current !== "error") return;
         if (holdingsInFlightRef.current) return;
       }
+      holdingsReturnRetryQueuedRef.current = false;
       const loadId = ++holdingsLoadIdRef.current;
       holdingsInFlightRef.current = true;
       if (kind === "initial") {
@@ -114,6 +122,7 @@ function V2ShellInner() {
         (rows) => {
           if (loadId !== holdingsLoadIdRef.current) return;
           holdingsInFlightRef.current = false;
+          holdingsReturnRetryQueuedRef.current = false;
           setHoldings(rows);
           updateHoldingsStatus("ok");
         },
@@ -123,15 +132,23 @@ function V2ShellInner() {
           // A failed retry keeps "Holdings unavailable." with — (no Loading…).
           setHoldings([]);
           updateHoldingsStatus("error");
+          if (kind === "retry" && holdingsReturnRetryQueuedRef.current) {
+            holdingsReturnRetryQueuedRef.current = false;
+            startHoldingsLoadRef.current?.("retry");
+          }
         }
       );
     },
     [isConnected, address, wagmiConfig, updateHoldingsStatus]
   );
+  useEffect(() => {
+    startHoldingsLoadRef.current = startHoldingsLoad;
+  }, [startHoldingsLoad]);
 
   const invalidateHoldingsLoad = useCallback(() => {
     holdingsLoadIdRef.current += 1;
     holdingsInFlightRef.current = false;
+    holdingsReturnRetryQueuedRef.current = false;
   }, []);
 
   useEffect(() => {
@@ -160,9 +177,18 @@ function V2ShellInner() {
     const prev = prevNavRef.current;
     prevNavRef.current = nav;
     if (nav === "holdings" && prev !== "holdings") {
+      if (
+        isConnected &&
+        address &&
+        holdingsStatusRef.current === "error" &&
+        holdingsInFlightRef.current
+      ) {
+        holdingsReturnRetryQueuedRef.current = true;
+        return;
+      }
       startHoldingsLoad("retry");
     }
-  }, [nav, startHoldingsLoad]);
+  }, [nav, isConnected, address, startHoldingsLoad]);
 
   // Background retry at least every 15 seconds while connected and in error,
   // whichever screen is open. Stops once holdings loads (status leaves error).
