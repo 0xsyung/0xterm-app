@@ -116,16 +116,28 @@ export default function HoldingsScreen({
     );
   }, [filtered, holdingsStatus]);
 
-  const change24h = useMemo(() => {
+  // Weighted 24h over the rows under the selected chip. A row is covered when it
+  // has a USD value and its own 24h change; a missing change is never counted as 0.
+  // `partial` is true when some listed rows are covered and some are not.
+  const change24hSummary = useMemo((): {
+    change: number | null;
+    partial: boolean;
+  } => {
+    const none = { change: null, partial: false };
+    if (holdingsStatus !== "ok") return none;
     const priced = filtered.filter((h) => h.change24h != null && h.valueUsd != null);
-    if (!priced.length) return null;
+    if (!priced.length) return none;
     const w = priced.reduce((a, h) => a + (h.valueUsd || 0), 0);
-    if (w <= 0) return null;
-    return priced.reduce(
+    if (w <= 0) return none;
+    const change = priced.reduce(
       (a, h) => a + ((h.change24h || 0) * (h.valueUsd || 0)) / w,
       0
     );
-  }, [filtered]);
+    return { change, partial: priced.length < filtered.length };
+  }, [filtered, holdingsStatus]);
+  const change24h = change24hSummary.change;
+  const change24hPartial =
+    change24hSummary.partial && change24h != null && !Number.isNaN(change24h);
 
   if (!isConnected) {
     return (
@@ -304,6 +316,11 @@ export default function HoldingsScreen({
             data-testid="v2-holdings-change"
           >
             24h {formatPct(change24h)}
+            {change24hPartial ? (
+              <span className={theme.muted} data-testid="v2-holdings-change-partial">
+                {" · partial"}
+              </span>
+            ) : null}
           </div>
         </div>
         <button
