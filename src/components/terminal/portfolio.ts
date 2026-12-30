@@ -77,117 +77,193 @@ export const fetchPortfolioHoldingsReport = async (
   chains: readonly Chain[] = SUPPORTED_CHAINS
 ): Promise<PortfolioHoldingsReport> => {
   const { getClient, fetchImpl = fetch } = deps;
-  const holdings: PortfolioHolding[] = [];
-  const failedChainIds = new Set<number>();
 
-  for (const chain of chains) {
-    // Skip chains with no configured RPC (getClient throws). PORTFOLIO must
-    // not hard-fail the whole view when one sibling chain is unconfigured (#206).
-    // V2 treats failedChainIds separately when a configured chain's reads fail.
-    let client: PublicClient;
-    try {
-      client = getClient(chain);
-    } catch {
-      continue;
-    }
+  const perChain = await Promise.all(
+    chains.map(async (chain) => {
+      const chainHoldings: PortfolioHolding[] = [];
+      let failed = false;
 
-    let nativeBal: bigint | null = null;
-    try {
-      nativeBal = await client.getBalance({ address: userAddress });
-    } catch {
-      // Failed read — not a confirmed zero. Do not invent balance 0.
-      failedChainIds.add(chain.id);
-      nativeBal = null;
-    }
-
-    let nativeQuote: { priceUsd: number | null; change24h: number | null } = {
-      priceUsd: null,
-      change24h: null
-    };
-    try {
-      nativeQuote = await getTokenQuoteUsd(
-        chain,
-        chain.nativeCurrency.symbol,
-        (WRAPPED_NATIVE[chain.id] || NATIVE_TOKEN_ADDRESS) as Address,
-        true,
-        client,
-        fetchImpl
-      );
-    } catch {
-      // pricing miss — still surface the native row when balance is known
-    }
-    const nativePrice = nativeQuote.priceUsd;
-
-    if (filterType !== "erc20" && nativeBal != null) {
-      const nativeBalance = formatEther(nativeBal);
-      const nativeValue =
-        nativePrice !== null ? nativePrice * parseFloat(nativeBalance) : null;
-      holdings.push({
-        chainName: chain.name,
-        chainId: chain.id,
-        symbol: chain.nativeCurrency.symbol,
-        type: "native",
-        balance: nativeBalance,
-        priceUsd: nativePrice,
-        valueUsd: nativeValue,
-        change24h: nativeQuote.change24h,
-        priceSource: nativePrice !== null ? "api" : "—",
-        isTestnet: !!chain.testnet,
-        account
-      });
-    }
-
-    // Custom-first view merged by address: every custom entry (including
-    // duplicate symbols), plus COMMON_TOKENS entries not shadowed by a
-    // custom token at the same address.
-    const customList = customTokens[chain.id] || [];
-    const commonMap = COMMON_TOKENS[chain.id] || {};
-    const customAddrs = new Set(
-      customList.map((t) => t.address.toLowerCase())
-    );
-    const view = [
-      ...customList,
-      ...Object.values(commonMap).filter(
-        (c) => !customAddrs.has(c.address.toLowerCase())
-      )
-    ];
-    for (const info of view) {
-      if (filterType === "native") continue;
-      if (info.address === NATIVE_TOKEN_ADDRESS) continue;
-      const addr = info.address as Address;
-      const symbol = info.symbol;
+      // Skip chains with no configured RPC (getClient throws). PORTFOLIO must
+      // not hard-fail the whole view when one sibling chain is unconfigured (#206).
+      // V2 treats failedChainIds separately when a configured chain's reads fail.
+      let client: PublicClient;
       try {
-        const bal = (await client.readContract({
-          address: addr,
-          abi: erc20Abi,
-          functionName: "balanceOf",
-          args: [userAddress]
-        })) as bigint;
-        const decimals = info.decimals ?? 18;
-        const formatted = formatUnits(bal, decimals);
-        if (parseFloat(formatted) === 0) continue;
+        client = getClient(chain);
+      } catch {
+        return { chainId: chain.id, holdings: chainHoldings, failed };
+      }
 
-        const quote = await getTokenQuoteUsd(chain, symbol, addr, false, client, fetchImpl);
-        const price = quote.priceUsd;
-        holdings.push({
+      // Custom-first view merged by address: every custom entry (including
+      // duplicate symbols), plus COMMON_TOKENS entries not shadowed by a
+      // custom token at the same address.
+      const customList = customTokens[chain.id] || [];
+      const commonMap = COMMON_TOKENS[chain.id] || {};
+      const customAddrs = new Set(
+        customList.map((t) => t.address.toLowerCase())
+      );
+      const tokenView =
+        filterType === "native"
+          ? []
+          : [
+              ...customList,
+              ...Object.values(commonMap).filter(
+                (c) => !customAddrs.has(c.address.toLowerCase())
+              )
+            ].filter((info) => info.address !== NATIVE_TOKEN_ADDRESS);
+
+      const nativeBalPromise: Promise<bigint | null> =
+        filterType === "erc20"
+          ? Promise.resolve(null)
+          : client.getBalance({ address: userAddress }).catch(() => {
+              // Failed read — not a confirmed zero. Do not invent balance 0.
+              failed = true;
+              return null;
+            });
+
+      const nativeQuotePromise: Promise<{
+        priceUsd: number | null;
+        change24h: number | null;
+      }> =
+        filterType === "erc20"
+          ? Promise.resolve({ priceUsd: null, change24h: null })
+          : getTokenQuoteUsd(
+              chain,
+              chain.nativeCurrency.symbol,
+              (WRAPPED_NATIVE[chain.id] || NATIVE_TOKEN_ADDRESS) as Address,
+              true,
+              client,
+              fetchImpl
+            ).catch(() => ({ priceUsd: null, change24h: null }));
+
+      const readTokenBalances = async (): Promise<(bigint | null)[]> => {
+        if (!tokenView.length) return [];
+        const canMulticall =
+          typeof client.multicall === "function" &&
+          Boolean(chain.contracts?.multicall3?.address);
+        if (canMulticall) {
+          try {
+            const results = await client.multicall({
+              allowFailure: true,
+              contracts: tokenView.map((info) => ({
+                address: info.address as Address,
+                abi: erc20Abi,
+                functionName: "balanceOf" as const,
+                args: [userAddress] as const
+              }))
+            });
+            return results.map((r) =>
+              r.status === "success" && typeof r.result === "bigint"
+                ? r.result
+                : null
+            );
+          } catch {
+            // Fall back to parallel individual balanceOf calls when multicall fails.
+          }
+        }
+        const settled = await Promise.allSettled(
+          tokenView.map(
+            (info) =>
+              client.readContract({
+                address: info.address as Address,
+                abi: erc20Abi,
+                functionName: "balanceOf",
+                args: [userAddress]
+              }) as Promise<bigint>
+          )
+        );
+        return settled.map((r) => (r.status === "fulfilled" ? r.value : null));
+      };
+
+      const [nativeBal, nativeQuote, tokenBalances] = await Promise.all([
+        nativeBalPromise,
+        nativeQuotePromise,
+        readTokenBalances()
+      ]);
+
+      if (filterType !== "erc20" && nativeBal != null) {
+        const nativeBalance = formatEther(nativeBal);
+        const nativePrice = nativeQuote.priceUsd;
+        const nativeValue =
+          nativePrice !== null ? nativePrice * parseFloat(nativeBalance) : null;
+        chainHoldings.push({
           chainName: chain.name,
           chainId: chain.id,
-          symbol,
-          type: "erc20",
-          address: addr,
-          balance: formatted,
-          priceUsd: price,
-          valueUsd: price !== null ? price * parseFloat(formatted) : null,
-          change24h: quote.change24h,
-          priceSource: price !== null ? "api" : "—",
+          symbol: chain.nativeCurrency.symbol,
+          type: "native",
+          balance: nativeBalance,
+          priceUsd: nativePrice,
+          valueUsd: nativeValue,
+          change24h: nativeQuote.change24h,
+          priceSource: nativePrice !== null ? "api" : "—",
           isTestnet: !!chain.testnet,
           account
         });
-      } catch {
-        // Skip tokens that fail to read (e.g. non-ERC20). Confirmed-zero
-        // balances are handled above; this catch is not a zero.
       }
-    }
+
+      const nonZeroTokens = tokenView
+        .map((info, idx) => {
+          const bal = tokenBalances[idx];
+          if (bal == null || bal <= 0n) return null;
+          const decimals = info.decimals ?? 18;
+          const formatted = formatUnits(bal, decimals);
+          if (parseFloat(formatted) === 0) return null;
+          return { info, formatted };
+        })
+        .filter(
+          (
+            entry
+          ): entry is { info: (typeof tokenView)[number]; formatted: string } =>
+            entry !== null
+        );
+
+      const pricedTokens = await Promise.all(
+        nonZeroTokens.map(async ({ info, formatted }) => {
+          const addr = info.address as Address;
+          const symbol = info.symbol;
+          let quote: { priceUsd: number | null; change24h: number | null } = {
+            priceUsd: null,
+            change24h: null
+          };
+          try {
+            quote = await getTokenQuoteUsd(
+              chain,
+              symbol,
+              addr,
+              false,
+              client,
+              fetchImpl
+            );
+          } catch {
+            // pricing miss — still surface the confirmed token balance
+          }
+          const price = quote.priceUsd;
+          return {
+            chainName: chain.name,
+            chainId: chain.id,
+            symbol,
+            type: "erc20" as const,
+            address: addr,
+            balance: formatted,
+            priceUsd: price,
+            valueUsd: price !== null ? price * parseFloat(formatted) : null,
+            change24h: quote.change24h,
+            priceSource: price !== null ? "api" : "—",
+            isTestnet: !!chain.testnet,
+            account
+          };
+        })
+      );
+
+      chainHoldings.push(...pricedTokens);
+      return { chainId: chain.id, holdings: chainHoldings, failed };
+    })
+  );
+
+  const holdings: PortfolioHolding[] = [];
+  const failedChainIds = new Set<number>();
+  for (const entry of perChain) {
+    holdings.push(...entry.holdings);
+    if (entry.failed) failedChainIds.add(entry.chainId);
   }
 
   return { holdings, failedChainIds: [...failedChainIds] };

@@ -338,20 +338,28 @@ export default function PnlScreen({
         <ul className="flex flex-col gap-1" data-testid="v2-pnl-basis">
           {costBasis.length === 0 ? (
             holdingsStatus === "error" ? (
-              <p className={theme.warn} data-testid="v2-pnl-basis-unavailable">
+              <li
+                className={"list-none " + theme.warn}
+                data-testid="v2-pnl-basis-unavailable"
+              >
                 Holdings unavailable.
-              </p>
+              </li>
             ) : holdingsPending ? (
-              <p className={theme.muted} data-testid="v2-pnl-basis-loading">
+              <li
+                className={"list-none " + theme.muted}
+                data-testid="v2-pnl-basis-loading"
+              >
                 Loading…
-              </p>
+              </li>
             ) : (
-              <p className={theme.muted}>No cost basis rows yet.</p>
+              <li className={"list-none " + theme.muted}>
+                No cost basis rows yet.
+              </li>
             )
           ) : (
-            costBasis.map((row) => (
+            costBasis.map((row, idx) => (
               <li
-                key={(row.chainId != null ? String(row.chainId) : row.chainLabel || "") + ":" + row.symbol}
+                key={`${row.chainId != null ? String(row.chainId) : row.chainLabel || ""}:${row.symbol}:${idx}`}
                 className={"border " + theme.border + " " + theme.cardBg + " " + theme.rounded + " p-3 min-h-[44px]"}
               >
                 <div className="flex justify-between gap-2">
@@ -381,24 +389,30 @@ export default function PnlScreen({
       ) : (
         <ul className="flex flex-col gap-1" data-testid="v2-pnl-history">
           {historyStatus === "loading" || historyStatus === "idle" ? (
-            <p className={theme.muted} data-testid="v2-pnl-history-loading">
+            <li
+              className={"list-none " + theme.muted}
+              data-testid="v2-pnl-history-loading"
+            >
               Loading…
-            </p>
+            </li>
           ) : historyStatus === "error" ? (
-            <p className={theme.warn} data-testid="v2-pnl-history-error">
+            <li
+              className={"list-none " + theme.warn}
+              data-testid="v2-pnl-history-error"
+            >
               History unavailable.
-            </p>
+            </li>
           ) : filteredHistory.length === 0 ? (
-            <p className={theme.muted}>No ledger rows yet.</p>
+            <li className={"list-none " + theme.muted}>No ledger rows yet.</li>
           ) : (
             <>
               {showCapNotice ? (
-                <p
-                  className={"text-[11px] " + theme.muted}
+                <li
+                  className={"list-none text-[11px] " + theme.muted}
                   data-testid="v2-pnl-history-cap"
                 >
                   Showing the latest 2000 fills. Older fills are not shown.
-                </p>
+                </li>
               ) : null}
               {filteredHistory.map((row) => (
                 <li

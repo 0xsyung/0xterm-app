@@ -59,12 +59,16 @@ export function retentionCutoffMs(
 
 type IdbFactory = typeof indexedDB;
 
+const dbCache = new WeakMap<IdbFactory, Promise<IDBDatabase>>();
+
 function openDb(idb: IdbFactory = indexedDB): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof idb === "undefined") {
-      reject(new Error("indexedDB unavailable"));
-      return;
-    }
+  if (typeof idb === "undefined") {
+    return Promise.reject(new Error("indexedDB unavailable"));
+  }
+  const existing = dbCache.get(idb);
+  if (existing) return existing;
+
+  const pending = new Promise<IDBDatabase>((resolve, reject) => {
     const req = idb.open(NEWS_IDB_NAME, NEWS_IDB_VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
@@ -78,39 +82,55 @@ function openDb(idb: IdbFactory = indexedDB): Promise<IDBDatabase> {
         db.createObjectStore(NEWS_IDB_META);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error("idb open failed"));
+    req.onblocked = () => {
+      dbCache.delete(idb);
+      reject(new Error("idb open blocked"));
+    };
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => {
+        dbCache.delete(idb);
+        db.close();
+      };
+      db.onclose = () => {
+        dbCache.delete(idb);
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbCache.delete(idb);
+      reject(req.error || new Error("idb open failed"));
+    };
   });
-}
 
-function txDone(tx: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error || new Error("idb abort"));
-  });
+  dbCache.set(idb, pending);
+  return pending;
 }
 
 export async function getNewsMeta(
   idb: IdbFactory = indexedDB
 ): Promise<NewsStoreMeta> {
   const db = await openDb(idb);
-  try {
-    const tx = db.transaction(NEWS_IDB_META, "readonly");
-    const store = tx.objectStore(NEWS_IDB_META);
-    const value = await new Promise<NewsStoreMeta | undefined>(
-      (resolve, reject) => {
-        const req = store.get("prefs");
-        req.onsuccess = () => resolve(req.result as NewsStoreMeta | undefined);
-        req.onerror = () => reject(req.error);
-      }
-    );
-    await txDone(tx);
-    // Lock M: always All regardless of any legacy prefs value.
-    return { ...(value ? { ...DEFAULT_META, ...value } : { ...DEFAULT_META }), retention: "all" };
-  } finally {
-    db.close();
-  }
+  const value = await new Promise<NewsStoreMeta | undefined>(
+    (resolve, reject) => {
+      const tx = db.transaction(NEWS_IDB_META, "readonly");
+      const store = tx.objectStore(NEWS_IDB_META);
+      let result: NewsStoreMeta | undefined;
+      const req = store.get("prefs");
+      req.onsuccess = () => {
+        result = req.result as NewsStoreMeta | undefined;
+      };
+      req.onerror = () => reject(req.error);
+      tx.oncomplete = () => resolve(result);
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error || new Error("idb abort"));
+    }
+  );
+  // Lock M: always All regardless of any legacy prefs value.
+  return {
+    ...(value ? { ...DEFAULT_META, ...value } : { ...DEFAULT_META }),
+    retention: "all"
+  };
 }
 
 /** Retention is hard-locked to All (Design lock M) — no picker. */
@@ -120,26 +140,24 @@ export async function setNewsRetention(
 ): Promise<NewsStoreMeta> {
   void _retention;
   const db = await openDb(idb);
-  try {
+  return new Promise<NewsStoreMeta>((resolve, reject) => {
     const tx = db.transaction(NEWS_IDB_META, "readwrite");
     const store = tx.objectStore(NEWS_IDB_META);
-    const prev = await new Promise<NewsStoreMeta>((resolve, reject) => {
-      const req = store.get("prefs");
-      req.onsuccess = () =>
-        resolve(
-          (req.result as NewsStoreMeta | undefined)
-            ? { ...DEFAULT_META, ...(req.result as NewsStoreMeta) }
-            : { ...DEFAULT_META }
-        );
-      req.onerror = () => reject(req.error);
-    });
-    const next: NewsStoreMeta = { ...prev, retention: "all" };
-    store.put(next, "prefs");
-    await txDone(tx);
-    return next;
-  } finally {
-    db.close();
-  }
+    let next: NewsStoreMeta = { ...DEFAULT_META, retention: "all" };
+    const req = store.get("prefs");
+    req.onsuccess = () => {
+      const prev = (req.result as NewsStoreMeta | undefined)
+        ? { ...DEFAULT_META, ...(req.result as NewsStoreMeta) }
+        : { ...DEFAULT_META };
+      next = { ...prev, retention: "all" };
+      // Issue put synchronously inside onsuccess while IDB transaction is active.
+      store.put(next, "prefs");
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve(next);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("idb abort"));
+  });
 }
 
 export async function upsertNewsArticles(
@@ -149,14 +167,11 @@ export async function upsertNewsArticles(
 ): Promise<number> {
   if (!articles.length) return 0;
   const db = await openDb(idb);
-  let written = 0;
-  try {
-    const tx = db.transaction(
-      [NEWS_IDB_STORE, NEWS_IDB_META],
-      "readwrite"
-    );
+  return new Promise<number>((resolve, reject) => {
+    const tx = db.transaction([NEWS_IDB_STORE, NEWS_IDB_META], "readwrite");
     const store = tx.objectStore(NEWS_IDB_STORE);
     const metaStore = tx.objectStore(NEWS_IDB_META);
+    let written = 0;
     for (const raw of articles) {
       const record: StoredNewsArticle = {
         ...raw,
@@ -166,22 +181,19 @@ export async function upsertNewsArticles(
       store.put(record);
       written += 1;
     }
-    const prev = await new Promise<NewsStoreMeta>((resolve, reject) => {
-      const metaReq = metaStore.get("prefs");
-      metaReq.onsuccess = () =>
-        resolve(
-          (metaReq.result as NewsStoreMeta | undefined)
-            ? { ...DEFAULT_META, ...(metaReq.result as NewsStoreMeta) }
-            : { ...DEFAULT_META }
-        );
-      metaReq.onerror = () => reject(metaReq.error);
-    });
-    metaStore.put({ ...prev, lastIngestAt: now }, "prefs");
-    await txDone(tx);
-    return written;
-  } finally {
-    db.close();
-  }
+    const metaReq = metaStore.get("prefs");
+    metaReq.onsuccess = () => {
+      const prev = (metaReq.result as NewsStoreMeta | undefined)
+        ? { ...DEFAULT_META, ...(metaReq.result as NewsStoreMeta) }
+        : { ...DEFAULT_META };
+      // Issue put synchronously inside onsuccess while IDB transaction is active.
+      metaStore.put({ ...prev, lastIngestAt: now }, "prefs");
+    };
+    metaReq.onerror = () => reject(metaReq.error);
+    tx.oncomplete = () => resolve(written);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("idb abort"));
+  });
 }
 
 export async function listNewsArticles(
@@ -192,23 +204,24 @@ export async function listNewsArticles(
   const retention: NewsRetention = opts?.retention ?? "all";
   const cutoff = retentionCutoffMs(retention, opts?.now ?? Date.now());
   const db = await openDb(idb);
-  try {
+  const all = await new Promise<StoredNewsArticle[]>((resolve, reject) => {
     const tx = db.transaction(NEWS_IDB_STORE, "readonly");
     const store = tx.objectStore(NEWS_IDB_STORE);
-    const all = await new Promise<StoredNewsArticle[]>((resolve, reject) => {
-      const req = store.getAll();
-      req.onsuccess = () => resolve((req.result as StoredNewsArticle[]) || []);
-      req.onerror = () => reject(req.error);
-    });
-    await txDone(tx);
-    const filtered =
-      cutoff == null
-        ? all
-        : all.filter((a) => a.publishedAt >= cutoff || a.ingestedAt >= cutoff);
-    return filtered.sort((a, b) => b.publishedAt - a.publishedAt);
-  } finally {
-    db.close();
-  }
+    let rows: StoredNewsArticle[] = [];
+    const req = store.getAll();
+    req.onsuccess = () => {
+      rows = (req.result as StoredNewsArticle[]) || [];
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve(rows);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("idb abort"));
+  });
+  const filtered =
+    cutoff == null
+      ? all
+      : all.filter((a) => a.publishedAt >= cutoff || a.ingestedAt >= cutoff);
+  return filtered.sort((a, b) => b.publishedAt - a.publishedAt);
 }
 
 /** Local full-text search over accumulated articles (title/summary/body/source). */
@@ -227,20 +240,17 @@ export async function getNewsArticle(
   idb: IdbFactory = indexedDB
 ): Promise<StoredNewsArticle | null> {
   const db = await openDb(idb);
-  try {
+  return new Promise<StoredNewsArticle | null>((resolve, reject) => {
     const tx = db.transaction(NEWS_IDB_STORE, "readonly");
     const store = tx.objectStore(NEWS_IDB_STORE);
-    const row = await new Promise<StoredNewsArticle | undefined>(
-      (resolve, reject) => {
-        const req = store.get(id);
-        req.onsuccess = () =>
-          resolve(req.result as StoredNewsArticle | undefined);
-        req.onerror = () => reject(req.error);
-      }
-    );
-    await txDone(tx);
-    return row || null;
-  } finally {
-    db.close();
-  }
+    let row: StoredNewsArticle | undefined;
+    const req = store.get(id);
+    req.onsuccess = () => {
+      row = req.result as StoredNewsArticle | undefined;
+    };
+    req.onerror = () => reject(req.error);
+    tx.oncomplete = () => resolve(row || null);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("idb abort"));
+  });
 }
