@@ -39,6 +39,9 @@ import {
   shouldClearStaleSession
 } from "./staleSession";
 
+/** Background holdings retry interval while holdings is in error. */
+const HOLDINGS_RETRY_MS = 5_000;
+
 function V2ShellInner() {
   const theme = getV2Theme();
   const { nav, setNav, setLastChainId } = useV2();
@@ -81,33 +84,121 @@ function V2ShellInner() {
   const [holdings, setHoldings] = useState<V2HoldingRow[]>([]);
   const [holdingsStatus, setHoldingsStatus] =
     useState<V2HoldingsStatus>("idle");
+  // Holdings load guard: one load at a time; only the latest load id may
+  // write state, so results from before a disconnect, address change, or
+  // chain change are ignored.
+  const holdingsLoadIdRef = useRef(0);
+  const holdingsInFlightRef = useRef(false);
+  const holdingsStatusRef = useRef<V2HoldingsStatus>("idle");
+  // Set when a return to Holdings was skipped because a retry was already
+  // running. If that retry then fails, the return retry runs when it ends
+  // instead of waiting for the next background tick.
+  const holdingsReturnRetryQueuedRef = useRef(false);
+  const startHoldingsLoadRef = useRef<
+    ((kind: "initial" | "retry") => void) | null
+  >(null);
+
+  const updateHoldingsStatus = useCallback((next: V2HoldingsStatus) => {
+    holdingsStatusRef.current = next;
+    setHoldingsStatus(next);
+  }, []);
+
+  const startHoldingsLoad = useCallback(
+    (kind: "initial" | "retry") => {
+      if (!isConnected || !address) return;
+      if (kind === "retry") {
+        // Retries only recover an error, and never overlap a running load.
+        if (holdingsStatusRef.current !== "error") return;
+        if (holdingsInFlightRef.current) return;
+      }
+      holdingsReturnRetryQueuedRef.current = false;
+      const loadId = ++holdingsLoadIdRef.current;
+      holdingsInFlightRef.current = true;
+      if (kind === "initial") {
+        setHoldings((prev) => (prev.length === 0 ? prev : []));
+        updateHoldingsStatus("loading");
+      }
+      void loadV2Holdings(address, wagmiConfig).then(
+        (rows) => {
+          if (loadId !== holdingsLoadIdRef.current) return;
+          holdingsInFlightRef.current = false;
+          holdingsReturnRetryQueuedRef.current = false;
+          setHoldings(rows);
+          updateHoldingsStatus("ok");
+        },
+        () => {
+          if (loadId !== holdingsLoadIdRef.current) return;
+          holdingsInFlightRef.current = false;
+          // A failed retry keeps "Holdings unavailable." with — (no Loading…).
+          setHoldings([]);
+          updateHoldingsStatus("error");
+          if (kind === "retry" && holdingsReturnRetryQueuedRef.current) {
+            holdingsReturnRetryQueuedRef.current = false;
+            startHoldingsLoadRef.current?.("retry");
+          }
+        }
+      );
+    },
+    [isConnected, address, wagmiConfig, updateHoldingsStatus]
+  );
+  useEffect(() => {
+    startHoldingsLoadRef.current = startHoldingsLoad;
+  }, [startHoldingsLoad]);
+
+  const invalidateHoldingsLoad = useCallback(() => {
+    holdingsLoadIdRef.current += 1;
+    holdingsInFlightRef.current = false;
+    holdingsReturnRetryQueuedRef.current = false;
+  }, []);
+
   useEffect(() => {
     if (!isConnected || !address) {
+      invalidateHoldingsLoad();
       setHoldings((prev) => (prev.length === 0 ? prev : []));
-      setHoldingsStatus("idle");
+      updateHoldingsStatus("idle");
       return;
     }
-    let cancelled = false;
-    setHoldings((prev) => (prev.length === 0 ? prev : []));
-    setHoldingsStatus("loading");
-    void loadV2Holdings(address, wagmiConfig).then(
-      (rows) => {
-        if (!cancelled) {
-          setHoldings(rows);
-          setHoldingsStatus("ok");
-        }
-      },
-      () => {
-        if (!cancelled) {
-          setHoldings([]);
-          setHoldingsStatus("error");
-        }
+    startHoldingsLoad("initial");
+    return invalidateHoldingsLoad;
+  }, [
+    isConnected,
+    address,
+    chainId,
+    wagmiConfig,
+    startHoldingsLoad,
+    invalidateHoldingsLoad,
+    updateHoldingsStatus
+  ]);
+
+  // Retry when the user returns to Holdings from another primary tab while
+  // holdings is in error.
+  const prevNavRef = useRef(nav);
+  useEffect(() => {
+    const prev = prevNavRef.current;
+    prevNavRef.current = nav;
+    if (nav === "holdings" && prev !== "holdings") {
+      if (
+        isConnected &&
+        address &&
+        holdingsStatusRef.current === "error" &&
+        holdingsInFlightRef.current
+      ) {
+        holdingsReturnRetryQueuedRef.current = true;
+        return;
       }
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [isConnected, address, chainId, wagmiConfig]);
+      startHoldingsLoad("retry");
+    }
+  }, [nav, isConnected, address, startHoldingsLoad]);
+
+  // Background retry every 5 seconds, start to start, while connected and in error,
+  // whichever screen is open. Stops once holdings loads (status leaves error).
+  useEffect(() => {
+    if (!isConnected || !address || holdingsStatus !== "error") return;
+    const timer = window.setInterval(() => {
+      startHoldingsLoad("retry");
+    }, HOLDINGS_RETRY_MS);
+    return () => window.clearInterval(timer);
+  }, [isConnected, address, chainId, holdingsStatus, startHoldingsLoad]);
 
   const [snapshot, setSnapshot] = useState<V2Snapshot>(null);
   useEffect(() => {
