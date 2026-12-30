@@ -6,7 +6,7 @@
  */
 import type { PortfolioHolding } from "@/components/terminal/widgets/PortfolioWidget";
 import type { V2HoldingRow } from "./screens/HoldingsScreen";
-import { isV2Mainnet } from "./networks";
+import { isV2ChainForMode, type V2NetworkMode } from "./networks";
 
 /** True when a fetched balance should appear in Holdings (zeros stay hidden). */
 export function hasVisibleBalance(balance: string): boolean {
@@ -16,14 +16,15 @@ export function hasVisibleBalance(balance: string): boolean {
 
 /**
  * Map live portfolio holdings rows to V2 table rows.
- * Hides zero balances, drops non-V2 (testnet) chains, and never invents qty/USD.
+ * Hides zero balances, filters to the active V2 chain mode, and never invents qty/USD.
  * Keeps address/type/priceUsd so PnL snapshot keys match.
  */
 export function mapPortfolioHoldingsToV2(
-  rows: readonly PortfolioHolding[]
+  rows: readonly PortfolioHolding[],
+  mode: V2NetworkMode = "mainnet"
 ): V2HoldingRow[] {
   const visible = rows.filter(
-    (h) => isV2Mainnet(h.chainId) && hasVisibleBalance(h.balance)
+    (h) => isV2ChainForMode(h.chainId, mode) && hasVisibleBalance(h.balance)
   );
   const totalUsd = visible.reduce(
     (acc, h) => acc + (h.valueUsd != null ? h.valueUsd : 0),

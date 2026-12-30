@@ -73,13 +73,14 @@ export const fetchPortfolioHoldingsReport = async (
   customTokens: CustomTokensMap,
   filterType: string | undefined,
   deps: FetchPortfolioDeps,
-  account?: "self" | string
+  account?: "self" | string,
+  chains: readonly Chain[] = SUPPORTED_CHAINS
 ): Promise<PortfolioHoldingsReport> => {
   const { getClient, fetchImpl = fetch } = deps;
   const holdings: PortfolioHolding[] = [];
   const failedChainIds = new Set<number>();
 
-  for (const chain of SUPPORTED_CHAINS) {
+  for (const chain of chains) {
     // Skip chains with no configured RPC (getClient throws). PORTFOLIO must
     // not hard-fail the whole view when one sibling chain is unconfigured (#206).
     // V2 treats failedChainIds separately when a configured chain's reads fail.

@@ -29,7 +29,13 @@ import {
   fieldLabelClass
 } from "@/components/terminal/ui/fieldClasses";
 import { V2_MOVE_ACTIONS, type V2MoveAction } from "../nav";
-import { V2_MAINNET_CHAINS, v2ChainById, v2ChainShortName } from "../networks";
+import {
+  isV2ChainForMode,
+  v2ChainById,
+  v2ChainsForMode,
+  v2ChainShortName,
+  v2DefaultChainIdForMode
+} from "../networks";
 import { useV2 } from "../V2Context";
 import { findCommonToken } from "@/components/terminal/constants";
 import {
@@ -69,15 +75,34 @@ export default function MoveScreen({
   isConnected: boolean;
   onConnect: () => void;
 }) {
-  const { moveAction, setMoveAction, prefill, lastChainId, setLastChainId } =
-    useV2();
+  const {
+    moveAction,
+    setMoveAction,
+    prefill,
+    lastChainId,
+    setLastChainId,
+    networkMode
+  } = useV2();
+  const availableChains = useMemo(
+    () => v2ChainsForMode(networkMode),
+    [networkMode]
+  );
   const { address: walletAddress, chainId: walletChainId } = useAccount();
   const { sendTransactionAsync } = useSendTransaction();
   const { switchChainAsync } = useSwitchChain();
-  const initialChainId = prefill.chainId || lastChainId || 1;
-  const [chainId, setChainId] = useState(initialChainId);
+  const candidateChainId = prefill.chainId || lastChainId;
+  const initialChainId =
+    candidateChainId && isV2ChainForMode(candidateChainId, networkMode)
+      ? candidateChainId
+      : v2DefaultChainIdForMode(networkMode);
+  const [selectedChainId, setChainId] = useState(initialChainId);
+  const chainId = isV2ChainForMode(selectedChainId, networkMode)
+    ? selectedChainId
+    : v2DefaultChainIdForMode(networkMode);
   const [asset, setAsset] = useState(
-    prefill.symbol || v2ChainById(initialChainId)?.nativeCurrency.symbol || "ETH"
+    prefill.symbol ||
+      v2ChainById(initialChainId, networkMode)?.nativeCurrency.symbol ||
+      "ETH"
   );
   const client = usePublicClient({ chainId });
   const [amount, setAmount] = useState(prefill.amount || "");
@@ -152,7 +177,7 @@ export default function MoveScreen({
   const amountReady = !!amount && Number(amount) > 0;
   const recipientOk =
     !!recipient.trim() && isAddress(recipient.trim(), { strict: false });
-  const chain = v2ChainById(chainId);
+  const chain = v2ChainById(chainId, networkMode);
   const nativeSymbol = chain?.nativeCurrency.symbol || "ETH";
   const slippageVal = useMemo(() => parseSlippagePct(slippage), [slippage]);
   const slippageInvalid = action === "swap" && slippageVal === null;
@@ -680,8 +705,8 @@ export default function MoveScreen({
         value={chainId}
         onChange={(e) => {
           const id = Number(e.target.value);
-          const prevChain = v2ChainById(chainId);
-          const nextChain = v2ChainById(id);
+          const prevChain = v2ChainById(chainId, networkMode);
+          const nextChain = v2ChainById(id, networkMode);
           if (prevChain && nextChain && isNativeSymbolForChain(asset, prevChain)) {
             setAsset(nextChain.nativeCurrency.symbol);
           }
@@ -690,7 +715,7 @@ export default function MoveScreen({
           invalidateConfirm();
         }}
       >
-        {V2_MAINNET_CHAINS.map((c) => (
+        {availableChains.map((c) => (
           <option key={c.id} value={c.id}>
             {v2ChainShortName(c.id)} — {c.name}
           </option>

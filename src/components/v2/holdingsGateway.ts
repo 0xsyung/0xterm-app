@@ -6,11 +6,13 @@
  */
 import type { Address } from "viem";
 import type { Config } from "wagmi";
+import type { V2NetworkMode } from "./networks";
 import type { V2HoldingRow } from "./screens/HoldingsScreen";
 
 export type V2HoldingsFetcher = (
   userAddress: Address,
-  config: Config
+  config: Config,
+  mode?: V2NetworkMode
 ) => Promise<V2HoldingRow[]>;
 
 let fetcher: V2HoldingsFetcher | null = null;
@@ -26,11 +28,12 @@ export function setV2HoldingsFetcher(next: V2HoldingsFetcher | null): void {
  */
 export async function loadV2Holdings(
   userAddress: Address,
-  config: Config
+  config: Config,
+  mode: V2NetworkMode = "mainnet"
 ): Promise<V2HoldingRow[]> {
   if (!fetcher) {
     const mod = await import("./fetchV2Holdings");
     fetcher = mod.fetchV2Holdings;
   }
-  return fetcher(userAddress, config);
+  return fetcher(userAddress, config, mode);
 }

@@ -88,8 +88,10 @@ export function isNativeSymbolForChain(
   const sym = symbol.trim().toUpperCase();
   if (!chain || !sym) return false;
   if (sym === chain.nativeCurrency.symbol.toUpperCase()) return true;
-  if (chain.id === 137 && (sym === "POL" || sym === "MATIC")) return true;
-  if (chain.id === 999 && sym === "HYPE") return true;
+  if ((chain.id === 137 || chain.id === 80002) && (sym === "POL" || sym === "MATIC")) {
+    return true;
+  }
+  if ((chain.id === 999 || chain.id === 998) && sym === "HYPE") return true;
   return false;
 }
 
@@ -585,7 +587,13 @@ export function txExplorerUrl(chainId: number, hash: string): string | null {
     8453: "https://basescan.org/tx/",
     137: "https://polygonscan.com/tx/",
     10: "https://optimistic.etherscan.io/tx/",
-    999: "https://explorer.hyperliquid.xyz/tx/"
+    999: "https://explorer.hyperliquid.xyz/tx/",
+    11155111: "https://sepolia.etherscan.io/tx/",
+    421614: "https://sepolia.arbiscan.io/tx/",
+    84532: "https://sepolia.basescan.org/tx/",
+    80002: "https://amoy.polygonscan.com/tx/",
+    11155420: "https://sepolia-optimism.etherscan.io/tx/",
+    998: "https://testnet.purrsec.com/tx/"
   };
   const base = bases[chainId];
   if (!base || !hash) return null;

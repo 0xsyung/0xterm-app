@@ -15,7 +15,7 @@ import {
 } from "../positionsGateway";
 import { BTN_TOUCH, btnClass } from "@/components/terminal/ui/buttonClasses";
 import {
-  V2_CHAIN_CHIPS,
+  v2ChainChipsForMode,
   type V2ChainChipId
 } from "../nav";
 import { useV2 } from "../V2Context";
@@ -65,7 +65,12 @@ export default function HoldingsScreen({
   holdingsStatus?: V2HoldingsStatus;
   onConnect: () => void;
 }) {
-  const { goTrade } = useV2();
+  const { goTrade, networkMode } = useV2();
+  const chainChips = useMemo(
+    () => v2ChainChipsForMode(networkMode),
+    [networkMode]
+  );
+  const hlNetwork = networkMode === "testnet" ? "testnet" : "mainnet";
   const [chip, setChip] = useState<V2ChainChipId>("all");
   const [selected, setSelected] = useState<V2HoldingRow | null>(null);
   const [showPositions, setShowPositions] = useState(false);
@@ -74,6 +79,9 @@ export default function HoldingsScreen({
     "idle" | "loading" | "ok" | "error"
   >("idle");
   const [positions, setPositions] = useState<V2OpenPosition[]>([]);
+  const activeChip: V2ChainChipId = chainChips.some((c) => c.id === chip)
+    ? chip
+    : "all";
 
   useEffect(() => {
     if (!showPositions || !walletAddress) {
@@ -85,7 +93,7 @@ export default function HoldingsScreen({
     }
     let cancelled = false;
     setPositionsStatus("loading");
-    void loadV2OpenPositions(walletAddress).then((res) => {
+    void loadV2OpenPositions(walletAddress, hlNetwork).then((res) => {
       if (cancelled) return;
       if (res.status === "ok") {
         setPositions(res.positions);
@@ -98,14 +106,14 @@ export default function HoldingsScreen({
     return () => {
       cancelled = true;
     };
-  }, [showPositions, walletAddress]);
+  }, [showPositions, walletAddress, hlNetwork]);
 
   const filtered = useMemo(() => {
-    if (chip === "all") return holdings;
-    const meta = V2_CHAIN_CHIPS.find((c) => c.id === chip);
-    if (!meta || !("chainId" in meta)) return holdings;
+    if (activeChip === "all") return holdings;
+    const meta = chainChips.find((c) => c.id === activeChip);
+    if (!meta || meta.chainId == null) return holdings;
     return holdings.filter((h) => h.chainId === meta.chainId);
-  }, [holdings, chip]);
+  }, [holdings, activeChip, chainChips]);
 
   const totalUsd = useMemo(() => {
     if (holdingsStatus === "loading" || holdingsStatus === "idle") return null;
@@ -344,15 +352,15 @@ export default function HoldingsScreen({
         role="group"
         aria-label="Chain filter"
       >
-        {V2_CHAIN_CHIPS.map((c) => {
-          const active = chip === c.id;
+        {chainChips.map((c) => {
+          const active = activeChip === c.id;
           return (
             <button
               key={c.id}
               type="button"
               data-testid={`v2-chain-chip-${c.id}`}
               aria-pressed={active}
-              onClick={() => setChip(c.id)}
+              onClick={() => setChip(c.id as V2ChainChipId)}
               className={`shrink-0 min-h-[44px] px-3 text-[10px] uppercase tracking-widest border ${theme.rounded} ${BTN_TOUCH} ${
                 active
                   ? "font-bold border-transparent"

@@ -575,7 +575,7 @@ export const COMMON_TOKENS: Record<number, Record<string, CommonTokenInfo>> = {
     DAI: { address: '0xDA10009cBd5D07dd0CeCc66161FC93D7c9000da1', decimals: 18, symbol: 'DAI', name: 'Dai Stablecoin' },
     WBTC: { address: '0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f', decimals: 8, symbol: 'WBTC', name: 'Wrapped BTC' },
     cbBTC: { address: '0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf', decimals: 8, symbol: 'cbBTC', name: 'Coinbase Wrapped BTC' },
-    cbETH: { address: '0x1DEBd73E752bEaf79865fd6446b0c970eAe7732f', decimals: 18, symbol: 'cbETH', name: 'Coinbase Wrapped Staked ETH' }
+    cbETH: { address: '0x1DEBd73E752bEaF79865Fd6446b0c970EaE7732f', decimals: 18, symbol: 'cbETH', name: 'Coinbase Wrapped Staked ETH' }
   },
 
   // Polygon PoS
@@ -588,7 +588,7 @@ export const COMMON_TOKENS: Record<number, Record<string, CommonTokenInfo>> = {
     USDT: { address: '0xc2132D05D31c914a87C6611C10748AEb04B58e8F', decimals: 6, symbol: 'USDT', name: 'Tether USD' },
     DAI: { address: '0x8f3Cf7ad23Cd3CaDbD9735AFf958023239c6A063', decimals: 18, symbol: 'DAI', name: 'Dai Stablecoin' },
     WBTC: { address: '0x1BFD67037B42Cf73acF2047067bd4F2C47D9BfD6', decimals: 8, symbol: 'WBTC', name: 'Wrapped BTC' },
-    cbETH: { address: '0x4b4327db1600B8b1440163f667e199ceF35385F5', decimals: 18, symbol: 'fxcbETH', name: 'Coinbase Wrapped Staked ETH (FXERC20)' },
+    cbETH: { address: '0x4b4327dB1600B8B1440163F667e199CEf35385f5', decimals: 18, symbol: 'fxcbETH', name: 'Coinbase Wrapped Staked ETH (FXERC20)' },
     pUSD: { address: '0xC011a7E12a19f7B1f670d46F03B03f3342E82DFB', decimals: 6, symbol: 'pUSD', name: 'Polymarket USD' }
   },
 
@@ -608,7 +608,7 @@ export const COMMON_TOKENS: Record<number, Record<string, CommonTokenInfo>> = {
     ETH: { address: NATIVE_TOKEN_ADDRESS, decimals: 18, symbol: 'ETH', name: 'Sepolia Ethereum' },
     WETH: { address: '0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14', decimals: 18, symbol: 'WETH', name: 'Wrapped Ether' },
     USDC: { address: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238', decimals: 6, symbol: 'USDC', name: 'USD Coin' },
-    USDT: { address: '0x7169D38820dfd117C3fA1f22a697dBA58d90ba06', decimals: 6, symbol: 'USDT', name: 'Tether USD' },
+    USDT: { address: '0x7169D38820dfd117C3FA1f22a697dBA58d90BA06', decimals: 6, symbol: 'USDT', name: 'Tether USD' },
     DAI: { address: '0x776b6fC2eD15D6Bb5Fc32e0c89DE68683118c62A', decimals: 18, symbol: 'DAI', name: 'Dai Stablecoin' },
     LINK: { address: '0x779877A7B0D9E8603169DdbD7836e478b4624789', decimals: 18, symbol: 'LINK', name: 'Chainlink Token' }
   },
