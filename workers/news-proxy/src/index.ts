@@ -108,6 +108,26 @@ async function readBoundedBytes(
   return out;
 }
 
+function stripWww(host: string): string {
+  return host.toLowerCase().replace(/^www\./, "");
+}
+
+function isSafeSamePublisherRedirect(
+  nextHref: string,
+  initialCanonicalUrl: string
+): boolean {
+  try {
+    const next = new URL(nextHref);
+    const base = new URL(initialCanonicalUrl);
+    if (next.protocol !== "https:") return false;
+    if (next.username || next.password) return false;
+    if (next.port && next.port !== "443") return false;
+    return stripWww(next.hostname) === stripWww(base.hostname);
+  } catch {
+    return false;
+  }
+}
+
 async function fetchAllowlistedWithManualRedirects(
   canonicalUrl: string
 ): Promise<Response | { error: string }> {
@@ -140,11 +160,10 @@ async function fetchAllowlistedWithManualRedirects(
       } catch {
         return { error: "upstream redirect rejected" };
       }
-      const allowedNext = resolveAllowedNewsProxyUrl(nextUrl);
-      if (!allowedNext) {
+      if (!isSafeSamePublisherRedirect(nextUrl, canonicalUrl)) {
         return { error: "upstream redirect not on NEWS allowlist" };
       }
-      current = allowedNext;
+      current = nextUrl;
       continue;
     }
 

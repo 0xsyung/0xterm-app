@@ -96,4 +96,69 @@ describe("news-proxy worker hardening", () => {
     expect(res.headers.get("Cache-Control")).toBe("private, max-age=300");
     expect(res.headers.get("Vary")).toBe("Origin");
   });
+
+  it("follows trailing-slash and same-publisher www/query HTTPS redirects without looping", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 301,
+          headers: { Location: `${ALLOWED_URL}/` }
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { Location: "https://www.cointelegraph.com/rss/?output=xml" }
+        })
+      )
+      .mockResolvedValueOnce(
+        new Response("<rss><channel><title>OK</title></channel></rss>", {
+          status: 200
+        })
+      );
+
+    const res = await worker.fetch(
+      new Request(
+        `https://proxy.example/?url=${encodeURIComponent(ALLOWED_URL)}`
+      ),
+      {}
+    );
+    expect(res.status).toBe(200);
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    expect(fetchSpy.mock.calls[1]?.[0]).toBe(`${ALLOWED_URL}/`);
+    expect(fetchSpy.mock.calls[2]?.[0]).toBe(
+      "https://www.cointelegraph.com/rss/?output=xml"
+    );
+  });
+
+  it("rejects HTTP downgrade and userinfo spoofing on same-publisher redirects", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(null, {
+        status: 301,
+        headers: { Location: "http://cointelegraph.com/rss/" }
+      })
+    );
+    const downgrade = await worker.fetch(
+      new Request(
+        `https://proxy.example/?url=${encodeURIComponent(ALLOWED_URL)}`
+      ),
+      {}
+    );
+    expect(downgrade.status).toBe(502);
+
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { Location: "https://cointelegraph.com@evil.example/rss" }
+      })
+    );
+    const spoof = await worker.fetch(
+      new Request(
+        `https://proxy.example/?url=${encodeURIComponent(ALLOWED_URL)}`
+      ),
+      {}
+    );
+    expect(spoof.status).toBe(502);
+  });
 });

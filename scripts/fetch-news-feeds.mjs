@@ -83,6 +83,23 @@ async function readBoundedText(res, maxBytes) {
   return new TextDecoder("utf-8").decode(out);
 }
 
+function stripWww(host) {
+  return host.toLowerCase().replace(/^www\./, "");
+}
+
+function isSafeSamePublisherRedirect(nextHref, initialUrl) {
+  try {
+    const next = new URL(nextHref);
+    const base = new URL(initialUrl);
+    if (next.protocol !== "https:") return false;
+    if (next.username || next.password) return false;
+    if (next.port && next.port !== "443") return false;
+    return stripWww(next.hostname) === stripWww(base.hostname);
+  } catch {
+    return false;
+  }
+}
+
 async function fetchOne({ id, rssUrl }) {
   if (!isAllowed(rssUrl)) {
     throw new Error(`refusing non-allowlist URL for ${id}`);
@@ -105,7 +122,7 @@ async function fetchOne({ id, rssUrl }) {
         throw new Error("redirect rejected");
       }
       const nextUrl = new URL(loc, current).href;
-      if (!isAllowed(nextUrl)) {
+      if (!isSafeSamePublisherRedirect(nextUrl, rssUrl)) {
         throw new Error(`refusing redirect outside allowlist: ${nextUrl}`);
       }
       current = nextUrl;

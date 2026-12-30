@@ -598,4 +598,26 @@ describe("MoveScreen Confirm", () => {
     expect(sent()).toHaveLength(0);
     mockWalletChainId = 1;
   });
+
+  it("keeps Submitted + tx link when waitForTransactionReceipt throws a transient RPC error", async () => {
+    client.waitForTransactionReceipt.mockRejectedValueOnce(
+      new Error("RPC timeout")
+    );
+    renderMove("send");
+    change("v2-move-amount", "0.25");
+    change("v2-move-recipient", "0x2222222222222222222222222222222222222222");
+    fireEvent.click(screen.getByTestId("v2-move-review"));
+    fireEvent.click(screen.getByTestId("v2-move-confirm-cta"));
+    await waitFor(() => {
+      expect(screen.getByTestId("v2-move-tx-success").textContent).toMatch(
+        /Submitted/
+      );
+    });
+    expect(screen.getByTestId("v2-move-tx-success").textContent).not.toMatch(
+      /Confirmed/
+    );
+    const link = screen.getByTestId("v2-move-tx-success").querySelector("a");
+    expect(link?.getAttribute("href")).toBe("https://etherscan.io/tx/0xswap");
+    expect(screen.queryByTestId("v2-move-tx-error")).toBeNull();
+  });
 });

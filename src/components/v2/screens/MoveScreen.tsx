@@ -492,15 +492,26 @@ export default function MoveScreen({
             erc20: { token: tok.address as Address, amountWei }
           });
         }
-        let confirmed = false;
+        const explorerUrl = txExplorerUrl(chainId, hash);
+        setTxSuccess({ hash, url: explorerUrl, confirmed: false });
         if (client?.waitForTransactionReceipt) {
-          const receipt = await client.waitForTransactionReceipt({ hash });
-          if (receipt.status === "reverted") {
-            throw new Error("Transaction reverted.");
+          try {
+            const receipt = await client.waitForTransactionReceipt({ hash });
+            if (receipt.status === "reverted") {
+              setTxSuccess(null);
+              throw new Error("Transaction reverted.");
+            }
+            setTxSuccess({ hash, url: explorerUrl, confirmed: true });
+          } catch (receiptErr) {
+            if (
+              receiptErr instanceof Error &&
+              receiptErr.message === "Transaction reverted."
+            ) {
+              throw receiptErr;
+            }
+            // Tx was already broadcast; keep "Submitted · tx" visible so user doesn't double-send.
           }
-          confirmed = true;
         }
-        setTxSuccess({ hash, url: txExplorerUrl(chainId, hash), confirmed });
         return;
       }
       if (action === "swap") {
@@ -573,15 +584,26 @@ export default function MoveScreen({
           value,
           chainId
         });
-        let confirmed = false;
+        const explorerUrl = txExplorerUrl(chainId, hash);
+        setTxSuccess({ hash, url: explorerUrl, confirmed: false });
         if (client?.waitForTransactionReceipt) {
-          const receipt = await client.waitForTransactionReceipt({ hash });
-          if (receipt.status === "reverted") {
-            throw new Error("Transaction reverted.");
+          try {
+            const receipt = await client.waitForTransactionReceipt({ hash });
+            if (receipt.status === "reverted") {
+              setTxSuccess(null);
+              throw new Error("Transaction reverted.");
+            }
+            setTxSuccess({ hash, url: explorerUrl, confirmed: true });
+          } catch (receiptErr) {
+            if (
+              receiptErr instanceof Error &&
+              receiptErr.message === "Transaction reverted."
+            ) {
+              throw receiptErr;
+            }
+            // Tx was already broadcast; keep "Submitted · tx" visible so user doesn't double-send.
           }
-          confirmed = true;
         }
-        setTxSuccess({ hash, url: txExplorerUrl(chainId, hash), confirmed });
       }
     } catch (e) {
       // Short readable text only; never the raw provider dump.
