@@ -73,5 +73,21 @@ forge test
 
 ---
 
+## **Testnet Mode & Live Release Verification**
+
+The app defaults strictly to **Mainnet** (6 mainnets). To switch to the 6 matching testnets (Sepolia, Arbitrum Sepolia, Base Sepolia, Polygon Amoy, Optimism Sepolia, HyperEVM Testnet) and Hyperliquid Testnet, click the **Mainnet / Testnet** toggle in the header or open `/?testnet=1`.
+
+To verify a local build or live deployment end-to-end with an injected MetaMask-compatible testnet wallet:
+
+```bash
+# Verify Mainnet/Testnet toggle, Sepolia wallet connect, Holdings, PnL, Move, News & Reports
+RELEASE_URL=https://app.0xterm.xyz npm run test:release:testnet
+
+# Also execute live on-chain Sepolia Send + Swap transactions and verify receipts
+RELEASE_URL=https://app.0xterm.xyz TESTNET_PRIVATE_KEY=0x... npm run test:release:testnet
+```
+
+---
+
 ## **License**
 This project is licensed under the MIT License.

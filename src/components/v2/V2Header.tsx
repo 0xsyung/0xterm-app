@@ -15,6 +15,7 @@ import {
   V2_PRIMARY_NAV,
   type V2PrimaryNav
 } from "./nav";
+import type { V2NetworkMode } from "./networks";
 
 const FILL_FG = "#000000";
 
@@ -30,7 +31,9 @@ export default function V2Header({
   walletAddress,
   isWalletConnected,
   onWalletOpen,
-  onDisconnect
+  onDisconnect,
+  networkMode = "mainnet",
+  onToggleNetworkMode
 }: {
   theme: ThemeConfig;
   nav: V2PrimaryNav;
@@ -39,6 +42,8 @@ export default function V2Header({
   isWalletConnected: boolean;
   onWalletOpen: () => void;
   onDisconnect: () => void;
+  networkMode?: V2NetworkMode;
+  onToggleNetworkMode?: () => void;
 }) {
   const [clock, setClock] = useState(() => formatLocalHms(new Date()));
   useEffect(() => {
@@ -47,6 +52,7 @@ export default function V2Header({
   }, []);
 
   const connected = !!(isWalletConnected && walletAddress);
+  const isTestnet = networkMode === "testnet";
 
   return (
     <header
@@ -73,9 +79,32 @@ export default function V2Header({
             0xTERM
           </span>
         </div>
-        <span className={`tabular-nums text-[10px] shrink-0 ${theme.muted}`}>
+        <span
+          className={`tabular-nums text-[10px] shrink-0 ${theme.muted} ${
+            connected ? "hidden sm:inline" : ""
+          }`}
+        >
           {clock}
         </span>
+        {onToggleNetworkMode ? (
+          <button
+            type="button"
+            data-testid="v2-testnet-toggle"
+            aria-pressed={isTestnet}
+            aria-label={isTestnet ? "Switch to mainnet mode" : "Switch to testnet mode"}
+            onClick={onToggleNetworkMode}
+            className={btnClass({
+              theme,
+              variant: isTestnet ? "warn" : "secondary",
+              size: "md",
+              className: `shrink-0 uppercase tracking-wider text-[10px] px-2 sm:px-2.5 ${
+                isTestnet ? "font-bold" : theme.muted
+              }`
+            })}
+          >
+            {isTestnet ? "Testnet" : "Mainnet"}
+          </button>
+        ) : null}
         <div
           className="flex items-center gap-1.5 ml-auto shrink-0 min-w-0"
           data-testid="v2-wallet-cluster"
@@ -91,7 +120,7 @@ export default function V2Header({
                   theme,
                   variant: "secondary",
                   size: "md",
-                  className: `font-mono tabular-nums px-3 ${theme.primary}`
+                  className: `font-mono tabular-nums px-2 sm:px-3 ${theme.primary}`
                 })}
               >
                 {truncateAddress(walletAddress!)}
@@ -105,7 +134,7 @@ export default function V2Header({
                   theme,
                   variant: "warn",
                   size: "md",
-                  className: "uppercase tracking-widest px-3"
+                  className: "uppercase tracking-widest px-2 sm:px-3"
                 })}
               >
                 Disconnect

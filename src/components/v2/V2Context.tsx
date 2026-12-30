@@ -16,6 +16,11 @@ import {
 } from "react";
 import type { V2MoveAction, V2PrimaryNav } from "./nav";
 import { V2_DEFAULT_NAV } from "./nav";
+import {
+  readInitialV2NetworkMode,
+  v2DefaultChainIdForMode,
+  type V2NetworkMode
+} from "./networks";
 
 export type V2Prefill = {
   symbol?: string;
@@ -33,17 +38,37 @@ type V2ContextValue = {
   /** Remember last network chip for Eric loop convenience. */
   lastChainId: number | null;
   setLastChainId: (id: number | null) => void;
+  /** Active V2 network mode ("mainnet" default; "testnet" when toggled or ?testnet=1). */
+  networkMode: V2NetworkMode;
+  setNetworkMode: (mode: V2NetworkMode) => void;
   /** Navigate to Move with asset/chain prefilled (≤3 interactions). */
   goTrade: (p: V2Prefill & { action?: V2MoveAction }) => void;
 };
 
 const V2Context = createContext<V2ContextValue | null>(null);
 
-export function V2Provider({ children }: { children: ReactNode }) {
+export function V2Provider({
+  children,
+  initialNetworkMode
+}: {
+  children: ReactNode;
+  initialNetworkMode?: V2NetworkMode;
+}) {
+  const [networkMode, setNetworkModeState] = useState<V2NetworkMode>(
+    () => initialNetworkMode ?? readInitialV2NetworkMode()
+  );
   const [nav, setNavState] = useState<V2PrimaryNav>(V2_DEFAULT_NAV);
   const [moveAction, setMoveAction] = useState<V2MoveAction | null>(null);
   const [prefill, setPrefill] = useState<V2Prefill>({});
-  const [lastChainId, setLastChainId] = useState<number | null>(1);
+  const [lastChainId, setLastChainId] = useState<number | null>(() =>
+    v2DefaultChainIdForMode(initialNetworkMode ?? readInitialV2NetworkMode())
+  );
+
+  const setNetworkMode = useCallback((next: V2NetworkMode) => {
+    setNetworkModeState(next);
+    setLastChainId(v2DefaultChainIdForMode(next));
+    setPrefill({});
+  }, []);
 
   const setNav = useCallback((n: V2PrimaryNav) => {
     setNavState(n);
@@ -71,9 +96,20 @@ export function V2Provider({ children }: { children: ReactNode }) {
       setPrefill,
       lastChainId,
       setLastChainId,
+      networkMode,
+      setNetworkMode,
       goTrade
     }),
-    [nav, setNav, moveAction, prefill, lastChainId, goTrade]
+    [
+      nav,
+      setNav,
+      moveAction,
+      prefill,
+      lastChainId,
+      networkMode,
+      setNetworkMode,
+      goTrade
+    ]
   );
 
   return <V2Context.Provider value={value}>{children}</V2Context.Provider>;

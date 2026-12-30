@@ -12,15 +12,23 @@ import {
   base,
   polygon,
   optimism,
-  hyperliquid
+  hyperliquid,
+  sepolia,
+  arbitrumSepolia,
+  baseSepolia,
+  polygonAmoy,
+  optimismSepolia,
+  hyperliquidEvmTestnet
 } from '@reown/appkit/networks'
 import type { AppKitNetwork } from '@reown/appkit/networks'
+import { fallback, http } from 'viem'
+import { readInitialV2NetworkMode } from '@/components/v2/networks'
 import { V2_ALLOW_UNSUPPORTED_CHAIN } from './wagmi.flags'
 
 const projectId = '5b2bbdbe0deaa155601b8aaa96f96aaf'
 
-/** Day-one mainnets only (HyperEVM via AppKit hyperliquid network id 999). */
-const networks: [AppKitNetwork, ...AppKitNetwork[]] = [
+/** Day-one mainnets (HyperEVM via AppKit hyperliquid network id 999). */
+const MAINNET_NETWORKS: [AppKitNetwork, ...AppKitNetwork[]] = [
   mainnet as AppKitNetwork,
   arbitrum as AppKitNetwork,
   base as AppKitNetwork,
@@ -29,9 +37,55 @@ const networks: [AppKitNetwork, ...AppKitNetwork[]] = [
   hyperliquid as AppKitNetwork
 ]
 
+/** Matching testnets activated only in explicit Testnet mode (?testnet=1 or header toggle). */
+const TESTNET_NETWORKS: [AppKitNetwork, ...AppKitNetwork[]] = [
+  sepolia as AppKitNetwork,
+  arbitrumSepolia as AppKitNetwork,
+  baseSepolia as AppKitNetwork,
+  polygonAmoy as AppKitNetwork,
+  optimismSepolia as AppKitNetwork,
+  hyperliquidEvmTestnet as AppKitNetwork
+]
+
+export const activeNetworkMode = readInitialV2NetworkMode()
+
+const networks: [AppKitNetwork, ...AppKitNetwork[]] =
+  activeNetworkMode === 'testnet' ? TESTNET_NETWORKS : MAINNET_NETWORKS
+
+const transports =
+  activeNetworkMode === 'testnet'
+    ? {
+        [sepolia.id]: fallback([
+          http('https://ethereum-sepolia-rpc.publicnode.com'),
+          http()
+        ]),
+        [arbitrumSepolia.id]: fallback([
+          http('https://sepolia-rollup.arbitrum.io/rpc'),
+          http()
+        ]),
+        [baseSepolia.id]: fallback([
+          http('https://sepolia.base.org'),
+          http()
+        ]),
+        [polygonAmoy.id]: fallback([
+          http('https://polygon-amoy-bor-rpc.publicnode.com'),
+          http()
+        ]),
+        [optimismSepolia.id]: fallback([
+          http('https://sepolia.optimism.io'),
+          http()
+        ]),
+        [hyperliquidEvmTestnet.id]: fallback([
+          http('https://rpc.hyperliquid-testnet.xyz/evm'),
+          http()
+        ])
+      }
+    : undefined
+
 const wagmiAdapter = new WagmiAdapter({
   projectId,
-  networks
+  networks,
+  ...(transports ? { transports } : {})
 })
 
 const metadata = {

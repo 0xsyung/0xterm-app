@@ -32,6 +32,8 @@ export function setV2HistoryFetcher(next: V2HistoryFetcher | null): void {
 }
 
 const HL_EXPLORER_TX = "https://app.hyperliquid.xyz/explorer/tx/";
+const HL_TESTNET_EXPLORER_TX =
+  "https://app.hyperliquid-testnet.xyz/explorer/tx/";
 
 const HKT_MONTHS = [
   "Jan",
@@ -64,12 +66,16 @@ export function formatFillTimeHkt(isoOrMs: string | number): string {
 }
 
 /** Link a fill only when Hyperliquid returned a real transaction hash. */
-function hlTxLink(hash: string | undefined): { txUrl?: string } {
+function hlTxLink(
+  hash: string | undefined,
+  network: HlNetwork = "mainnet"
+): { txUrl?: string } {
   if (!hash) return {};
   const h = hash.trim().toLowerCase();
   if (!/^0x[0-9a-f]{64}$/.test(h)) return {};
   if (/^0x0+$/.test(h)) return {};
-  return { txUrl: HL_EXPLORER_TX + h };
+  const base = network === "testnet" ? HL_TESTNET_EXPLORER_TX : HL_EXPLORER_TX;
+  return { txUrl: base + h };
 }
 
 function parseClosedPnlUsd(fill: HlUserFill): number | null {
@@ -101,7 +107,10 @@ export function oldestFillTimeMs(
   return oldest;
 }
 
-export function mapHlFillsToHistory(fills: readonly HlUserFill[]): V2PnlHistoryRow[] {
+export function mapHlFillsToHistory(
+  fills: readonly HlUserFill[],
+  network: HlNetwork = "mainnet"
+): V2PnlHistoryRow[] {
   const rows: V2PnlHistoryRow[] = [];
   for (const f of fills) {
     if (!f || f.time == null || !Number.isFinite(f.time)) continue;
@@ -122,7 +131,7 @@ export function mapHlFillsToHistory(fills: readonly HlUserFill[]): V2PnlHistoryR
       qty: String(f.sz),
       usd,
       closedPnlUsd: parseClosedPnlUsd(f),
-      ...hlTxLink(f.hash),
+      ...hlTxLink(f.hash, network),
     });
   }
   rows.sort((a, b) => Date.parse(b.time) - Date.parse(a.time));
@@ -137,7 +146,7 @@ export async function fetchV2PnlHistory(
     const fills = await fetchUserFills(network, userAddress);
     return {
       status: "ok",
-      rows: mapHlFillsToHistory(fills),
+      rows: mapHlFillsToHistory(fills, network),
       sourceFillCount: fills.length,
       oldestFillTimeMs: oldestFillTimeMs(fills)
     };

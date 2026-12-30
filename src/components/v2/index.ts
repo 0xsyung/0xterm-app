@@ -14,12 +14,30 @@ export {
   V2_MOVE_ACTIONS,
   V2_PNL_PERIODS,
   V2_CHAIN_CHIPS,
+  V2_TESTNET_CHAIN_CHIPS,
+  v2ChainChipsForMode,
   isV2PrimaryNav
 } from "./nav";
-export type { V2PrimaryNav, V2NavId, V2MoveAction, V2PnlPeriod } from "./nav";
+export type {
+  V2PrimaryNav,
+  V2NavId,
+  V2MoveAction,
+  V2PnlPeriod,
+  V2ChainChip,
+  V2ChainChipId
+} from "./nav";
 export {
   V2_MAINNET_CHAINS,
   V2_MAINNET_IDS,
+  V2_TESTNET_CHAINS,
+  V2_TESTNET_IDS,
   isV2Mainnet,
-  v2ChainShortName
+  isV2Testnet,
+  v2ChainsForMode,
+  v2ChainIdsForMode,
+  isV2ChainForMode,
+  v2DefaultChainIdForMode,
+  v2ChainShortName,
+  readInitialV2NetworkMode
 } from "./networks";
+export type { V2NetworkMode } from "./networks";

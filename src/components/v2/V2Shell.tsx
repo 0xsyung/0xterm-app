@@ -33,26 +33,45 @@ import { readPortfolioSnapshot } from "@/components/terminal/pnl";
 import MoveScreen from "./screens/MoveScreen";
 import NewsScreen from "./screens/NewsScreen";
 import ReportsScreen from "./screens/ReportsScreen";
-import { isV2Mainnet } from "./networks";
 import {
-  STALE_SESSION_BANNER,
-  shouldClearStaleSession
+  buildV2NetworkModeUrl,
+  isV2ChainForMode,
+  type V2NetworkMode
+} from "./networks";
+import {
+  shouldClearStaleSession,
+  staleSessionBannerForMode
 } from "./staleSession";
 
 /** Background holdings retry interval while holdings is in error. */
 const HOLDINGS_RETRY_MS = 5_000;
+/** Upper bound to wait for async wallet disconnect before mode reload. */
+const MODE_DISCONNECT_TIMEOUT_MS = 800;
+
+function navigateToNetworkMode(next: V2NetworkMode): void {
+  if (typeof window === "undefined") return;
+  // jsdom in Vitest does not support full page navigation; skip location.assign there.
+  if (typeof navigator !== "undefined" && /jsdom/i.test(navigator.userAgent)) {
+    return;
+  }
+  const target = buildV2NetworkModeUrl(window.location.href, next);
+  window.location.assign(target);
+}
 
 function V2ShellInner() {
   const theme = getV2Theme();
-  const { nav, setNav, setLastChainId } = useV2();
+  const { nav, setNav, setLastChainId, networkMode, setNetworkMode } = useV2();
   const { address, isConnected, chainId } = useAccount();
-  const { disconnect } = useDisconnect();
+  const { disconnect, disconnectAsync } = useDisconnect();
   const { open, close } = useAppKit();
   const wagmiConfig = useConfig();
+  const hlNetwork = networkMode === "testnet" ? "testnet" : "mainnet";
 
   useEffect(() => {
-    if (chainId && isV2Mainnet(chainId)) setLastChainId(chainId);
-  }, [chainId, setLastChainId]);
+    if (chainId && isV2ChainForMode(chainId, networkMode)) {
+      setLastChainId(chainId);
+    }
+  }, [chainId, networkMode, setLastChainId]);
 
   const onWalletOpen = useCallback(() => {
     void open();
@@ -62,13 +81,46 @@ function V2ShellInner() {
     disconnect();
   }, [disconnect]);
 
+  const togglingModeRef = useRef(false);
+  const onToggleNetworkMode = useCallback(() => {
+    if (togglingModeRef.current) return;
+    togglingModeRef.current = true;
+    const next: V2NetworkMode =
+      networkMode === "testnet" ? "mainnet" : "testnet";
+    const finish = () => {
+      setNetworkMode(next);
+      navigateToNetworkMode(next);
+      togglingModeRef.current = false;
+    };
+    if (!isConnected) {
+      finish();
+      return;
+    }
+    const disconnectTask = Promise.allSettled([
+      disconnectAsync ? disconnectAsync() : Promise.resolve(disconnect()),
+      close()
+    ]);
+    const timeoutTask = new Promise<void>((resolve) => {
+      window.setTimeout(resolve, MODE_DISCONNECT_TIMEOUT_MS);
+    });
+    void Promise.race([disconnectTask, timeoutTask]).finally(finish);
+  }, [
+    networkMode,
+    isConnected,
+    disconnect,
+    disconnectAsync,
+    close,
+    setNetworkMode
+  ]);
+
   const [staleBanner, setStaleBanner] = useState<string | null>(null);
   const clearingStaleRef = useRef(false);
   useEffect(() => {
     if (
       !shouldClearStaleSession({
         isConnected: !!isConnected,
-        chainId
+        chainId,
+        mode: networkMode
       })
     ) {
       clearingStaleRef.current = false;
@@ -78,8 +130,8 @@ function V2ShellInner() {
     clearingStaleRef.current = true;
     disconnect();
     void close();
-    setStaleBanner(STALE_SESSION_BANNER);
-  }, [isConnected, chainId, disconnect, close]);
+    setStaleBanner(staleSessionBannerForMode(networkMode));
+  }, [isConnected, chainId, networkMode, disconnect, close]);
 
   const [holdings, setHoldings] = useState<V2HoldingRow[]>([]);
   const [holdingsStatus, setHoldingsStatus] =
@@ -118,7 +170,7 @@ function V2ShellInner() {
         setHoldings((prev) => (prev.length === 0 ? prev : []));
         updateHoldingsStatus("loading");
       }
-      void loadV2Holdings(address, wagmiConfig).then(
+      void loadV2Holdings(address, wagmiConfig, networkMode).then(
         (rows) => {
           if (loadId !== holdingsLoadIdRef.current) return;
           holdingsInFlightRef.current = false;
@@ -139,7 +191,7 @@ function V2ShellInner() {
         }
       );
     },
-    [isConnected, address, wagmiConfig, updateHoldingsStatus]
+    [isConnected, address, wagmiConfig, networkMode, updateHoldingsStatus]
   );
   useEffect(() => {
     startHoldingsLoadRef.current = startHoldingsLoad;
@@ -165,6 +217,7 @@ function V2ShellInner() {
     address,
     chainId,
     wagmiConfig,
+    networkMode,
     startHoldingsLoad,
     invalidateHoldingsLoad,
     updateHoldingsStatus
@@ -202,7 +255,7 @@ function V2ShellInner() {
 
   const [snapshot, setSnapshot] = useState<V2Snapshot>(null);
   useEffect(() => {
-    if (!isConnected || !address) {
+    if (!isConnected || !address || networkMode === "testnet") {
       setSnapshot(null);
       return;
     }
@@ -213,7 +266,7 @@ function V2ShellInner() {
     } catch {
       setSnapshot(null);
     }
-  }, [isConnected, address, holdings]);
+  }, [isConnected, address, holdings, networkMode]);
 
   const summary: V2PnlSummary = useMemo(
     () => derivePnlSummary(holdings, snapshot),
@@ -240,7 +293,7 @@ function V2ShellInner() {
     }
     let cancelled = false;
     setHistoryStatus("loading");
-    void loadV2PnlHistory(address).then((res) => {
+    void loadV2PnlHistory(address, hlNetwork).then((res) => {
       if (cancelled) return;
       if (res.status === "ok") {
         setHistory(res.rows);
@@ -257,7 +310,7 @@ function V2ShellInner() {
     return () => {
       cancelled = true;
     };
-  }, [isConnected, address]);
+  }, [isConnected, address, hlNetwork]);
   const hasSnapshot = !!snapshot && Object.keys(snapshot.holdings || {}).length > 0;
 
   const gridBg = theme.hasGrid
@@ -275,6 +328,7 @@ function V2ShellInner() {
   return (
     <div
       data-testid="v2-shell"
+      data-network-mode={networkMode}
       className={"w-full h-full min-h-0 flex flex-col overflow-hidden " + theme.bg + " " + theme.text + " " + theme.font}
       style={gridBg}
     >
@@ -286,7 +340,28 @@ function V2ShellInner() {
         isWalletConnected={!!isConnected}
         onWalletOpen={onWalletOpen}
         onDisconnect={onDisconnect}
+        networkMode={networkMode}
+        onToggleNetworkMode={onToggleNetworkMode}
       />
+      {networkMode === "testnet" ? (
+        <div
+          role="status"
+          data-testid="v2-testnet-banner"
+          className={"shrink-0 flex items-center justify-between gap-2 px-[calc(0.75rem_+_env(safe-area-inset-left))] pr-[calc(0.75rem_+_env(safe-area-inset-right))] py-1.5 text-[11px] leading-snug border-b " + theme.border + " " + theme.warn}
+        >
+          <span className="min-w-0">
+            Testnet mode active — balances and transactions use test networks.
+          </span>
+          <button
+            type="button"
+            data-testid="v2-testnet-exit"
+            onClick={onToggleNetworkMode}
+            className={"shrink-0 min-h-[36px] px-2.5 uppercase tracking-widest text-[10px] border " + theme.border + " " + theme.rounded}
+          >
+            Mainnet
+          </button>
+        </div>
+      ) : null}
       {staleBanner ? (
         <div
           role="status"

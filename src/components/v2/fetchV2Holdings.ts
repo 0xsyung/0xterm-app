@@ -9,7 +9,11 @@ import type { Config } from "wagmi";
 import { getPublicClient } from "wagmi/actions";
 import { fetchPortfolioHoldingsReport } from "@/components/terminal/portfolio";
 import { mapPortfolioHoldingsToV2 } from "./holdings";
-import { V2_MAINNET_IDS } from "./networks";
+import {
+  v2ChainIdsForMode,
+  v2ChainsForMode,
+  type V2NetworkMode
+} from "./networks";
 import type { V2HoldingRow } from "./screens/HoldingsScreen";
 
 function portfolioDeps(config: Config) {
@@ -26,21 +30,32 @@ function portfolioDeps(config: Config) {
 
 /**
  * Reuse the terminal portfolio fetcher; custom tokens stay out of scope day-one.
- * A failed balance read on a V2 mainnet must not look like a successful empty
+ * Scopes reads strictly to the active mode's chains (6 mainnets or 6 testnets).
+ * A failed balance read on an active chain must not look like a successful empty
  * or partial wallet — retry once, then throw so the shell can show unavailable.
  */
 export async function fetchV2Holdings(
   userAddress: Address,
-  config: Config
+  config: Config,
+  mode: V2NetworkMode = "mainnet"
 ): Promise<V2HoldingRow[]> {
   const deps = portfolioDeps(config);
+  const targetChains = v2ChainsForMode(mode);
+  const targetIds = v2ChainIdsForMode(mode);
   const run = () =>
-    fetchPortfolioHoldingsReport(userAddress, {}, undefined, deps, "self");
+    fetchPortfolioHoldingsReport(
+      userAddress,
+      {},
+      undefined,
+      deps,
+      "self",
+      targetChains
+    );
 
   let report = await run();
   const v2Failed = () =>
     report.failedChainIds.some((id) =>
-      (V2_MAINNET_IDS as readonly number[]).includes(id)
+      (targetIds as readonly number[]).includes(id)
     );
 
   if (v2Failed()) {
@@ -48,9 +63,9 @@ export async function fetchV2Holdings(
   }
   if (v2Failed()) {
     const ids = report.failedChainIds
-      .filter((id) => (V2_MAINNET_IDS as readonly number[]).includes(id))
+      .filter((id) => (targetIds as readonly number[]).includes(id))
       .join(",");
     throw new Error(`Holdings balance read failed for chain(s): ${ids}`);
   }
-  return mapPortfolioHoldingsToV2(report.holdings);
+  return mapPortfolioHoldingsToV2(report.holdings, mode);
 }

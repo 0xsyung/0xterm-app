@@ -12,6 +12,7 @@
     "news:fetch": "node scripts/fetch-news-feeds.mjs",
     "test:e2e": "bddgen && playwright test",
     "test:e2e:mobile": "bddgen && playwright test --project=mobile-chrome",
+    "test:release:testnet": "playwright test --config=playwright.testnet.config.ts",
     "test:bdd": "npm run test:e2e"
   },
   "dependencies": {
