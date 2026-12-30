@@ -42,30 +42,37 @@ export async function fetchV2Holdings(
   const deps = portfolioDeps(config);
   const targetChains = v2ChainsForMode(mode);
   const targetIds = v2ChainIdsForMode(mode);
-  const run = () =>
+  const run = (chains: readonly Chain[]) =>
     fetchPortfolioHoldingsReport(
       userAddress,
       {},
       undefined,
       deps,
       "self",
-      targetChains
+      chains
     );
 
-  let report = await run();
-  const v2Failed = () =>
-    report.failedChainIds.some((id) =>
-      (targetIds as readonly number[]).includes(id)
-    );
+  const first = await run(targetChains);
+  const failedFirst = first.failedChainIds.filter((id) =>
+    (targetIds as readonly number[]).includes(id)
+  );
+  if (failedFirst.length === 0) {
+    return mapPortfolioHoldingsToV2(first.holdings, mode);
+  }
 
-  if (v2Failed()) {
-    report = await run();
+  const failedSet = new Set(failedFirst);
+  const retryChains = targetChains.filter((c) => failedSet.has(c.id));
+  const retry = await run(retryChains);
+  const failedSecond = retry.failedChainIds.filter((id) => failedSet.has(id));
+  if (failedSecond.length > 0) {
+    throw new Error(
+      `Holdings balance read failed for chain(s): ${failedSecond.join(",")}`
+    );
   }
-  if (v2Failed()) {
-    const ids = report.failedChainIds
-      .filter((id) => (targetIds as readonly number[]).includes(id))
-      .join(",");
-    throw new Error(`Holdings balance read failed for chain(s): ${ids}`);
-  }
-  return mapPortfolioHoldingsToV2(report.holdings, mode);
+
+  const merged = [
+    ...first.holdings.filter((h) => !failedSet.has(h.chainId)),
+    ...retry.holdings
+  ];
+  return mapPortfolioHoldingsToV2(merged, mode);
 }

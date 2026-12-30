@@ -61,23 +61,29 @@ const queryClient = new QueryClient();
 
 export default function TerminalApp() {
   const [shellReady, setShellReady] = useState(false);
-  const [minHoldDone, setMinHoldDone] = useState(false);
+  const [shellError, setShellError] = useState(false);
   const vvHeight = useVisualViewportHeight();
 
   useEffect(() => {
-    const hold = window.setTimeout(() => setMinHoldDone(true), 1000);
-    import("@/components/v2/V2Shell").then(() => {
-      setShellReady(true);
-    });
-    return () => window.clearTimeout(hold);
+    let active = true;
+    import("@/components/v2/V2Shell")
+      .then(() => {
+        if (active) setShellReady(true);
+      })
+      .catch(() => {
+        if (active) setShellError(true);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const showSplash = !(shellReady && minHoldDone);
+  const showSplash = !shellReady && !shellError;
 
   return (
     <WagmiProvider config={config}>
       <QueryClientProvider client={queryClient}>
-        <main
+        <div
           data-testid="v2-viewport-root"
           className="w-full h-dvh min-h-0 overflow-hidden relative finance-keyboard-glass"
           style={vvHeight ? { height: vvHeight } : undefined}
@@ -87,8 +93,24 @@ export default function TerminalApp() {
               <Splash />
             </div>
           )}
-          <V2Shell />
-        </main>
+          {shellError ? (
+            <div
+              role="alert"
+              className="w-full h-full bg-[#0b0d10] text-[#d7dde5] font-plex flex flex-col items-center justify-center gap-3 p-4 text-center"
+            >
+              <p>Failed to load 0xTERM.</p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="min-h-[44px] px-4 border border-white/20 rounded-md text-xs uppercase tracking-widest text-[#6ee7b7]"
+              >
+                Reload
+              </button>
+            </div>
+          ) : (
+            <V2Shell />
+          )}
+        </div>
       </QueryClientProvider>
     </WagmiProvider>
   );

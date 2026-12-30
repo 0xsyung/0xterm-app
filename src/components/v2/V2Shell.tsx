@@ -6,6 +6,7 @@
  */
 "use client";
 
+import dynamic from "next/dynamic";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAccount, useConfig, useDisconnect } from "wagmi";
 import { useAppKit } from "@reown/appkit/react";
@@ -18,11 +19,11 @@ import HoldingsScreen, {
 } from "./screens/HoldingsScreen";
 import { loadV2Holdings } from "./holdingsGateway";
 import { loadV2PnlHistory } from "./historyGateway";
-import PnlScreen, {
-  type V2CostBasisRow,
-  type V2HistoryStatus,
-  type V2PnlHistoryRow,
-  type V2PnlSummary
+import type {
+  V2CostBasisRow,
+  V2HistoryStatus,
+  V2PnlHistoryRow,
+  V2PnlSummary
 } from "./screens/PnlScreen";
 import {
   deriveCostBasis,
@@ -30,9 +31,13 @@ import {
   type V2Snapshot
 } from "./pnlDerive";
 import { readPortfolioSnapshot } from "@/components/terminal/pnl";
-import MoveScreen from "./screens/MoveScreen";
-import NewsScreen from "./screens/NewsScreen";
-import ReportsScreen from "./screens/ReportsScreen";
+
+const PnlScreen = dynamic(() => import("./screens/PnlScreen"), { ssr: false });
+const MoveScreen = dynamic(() => import("./screens/MoveScreen"), { ssr: false });
+const NewsScreen = dynamic(() => import("./screens/NewsScreen"), { ssr: false });
+const ReportsScreen = dynamic(() => import("./screens/ReportsScreen"), {
+  ssr: false
+});
 import {
   buildV2NetworkModeUrl,
   isV2ChainForMode,
@@ -292,21 +297,33 @@ function V2ShellInner() {
       return;
     }
     let cancelled = false;
+    setHistory([]);
+    setHistorySourceFillCount(0);
+    setHistoryOldestFillTimeMs(null);
     setHistoryStatus("loading");
-    void loadV2PnlHistory(address, hlNetwork).then((res) => {
-      if (cancelled) return;
-      if (res.status === "ok") {
-        setHistory(res.rows);
-        setHistorySourceFillCount(res.sourceFillCount);
-        setHistoryOldestFillTimeMs(res.oldestFillTimeMs);
-        setHistoryStatus("ok");
-      } else {
+    void loadV2PnlHistory(address, hlNetwork).then(
+      (res) => {
+        if (cancelled) return;
+        if (res.status === "ok") {
+          setHistory(res.rows);
+          setHistorySourceFillCount(res.sourceFillCount);
+          setHistoryOldestFillTimeMs(res.oldestFillTimeMs);
+          setHistoryStatus("ok");
+        } else {
+          setHistory([]);
+          setHistorySourceFillCount(0);
+          setHistoryOldestFillTimeMs(null);
+          setHistoryStatus("error");
+        }
+      },
+      () => {
+        if (cancelled) return;
         setHistory([]);
         setHistorySourceFillCount(0);
         setHistoryOldestFillTimeMs(null);
         setHistoryStatus("error");
       }
-    });
+    );
     return () => {
       cancelled = true;
     };

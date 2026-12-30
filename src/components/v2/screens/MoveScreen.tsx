@@ -198,101 +198,112 @@ export default function MoveScreen({
       return;
     }
     let cancelled = false;
-    setFeeLoading(true);
-    void (async () => {
-      try {
-        if (action === "send") {
-          if (!recipientOk) return;
-          const to = getAddress(recipient.trim()) as Address;
-          const nativePriceUsd = await loadNativePriceUsd(chain);
-          if (cancelled) return;
-          if (isNativeSymbolForChain(asset, chain)) {
-            const valueWei = parseUnits(
-              amount,
-              chain.nativeCurrency.decimals ?? 18
-            );
-            const est = await estimateSendFee({
-              client,
-              account: walletAddress,
-              to,
-              valueWei,
-              nativeSymbol,
-              nativePriceUsd
-            });
-            if (!cancelled) {
-              setFee(est);
-              setFeeLoading(false);
-            }
-          } else {
-            const tok = findCommonToken(chainId, asset);
-            if (!tok) {
+    setFeeLoading(false);
+    const timer = window.setTimeout(() => {
+      if (cancelled) return;
+      setFeeLoading(true);
+      void (async () => {
+        try {
+          if (action === "send") {
+            if (!recipientOk) return;
+            const to = getAddress(recipient.trim()) as Address;
+            const nativePriceUsd = await loadNativePriceUsd(chain);
+            if (cancelled) return;
+            if (isNativeSymbolForChain(asset, chain)) {
+              const valueWei = parseUnits(
+                amount,
+                chain.nativeCurrency.decimals ?? 18
+              );
+              const est = await estimateSendFee({
+                client,
+                account: walletAddress,
+                to,
+                valueWei,
+                nativeSymbol,
+                nativePriceUsd
+              });
               if (!cancelled) {
-                setFee({
-                  status: "unavailable",
-                  label: "Fee estimate unavailable."
-                });
+                setFee(est);
                 setFeeLoading(false);
               }
-              return;
+            } else {
+              const tok = findCommonToken(chainId, asset);
+              if (!tok) {
+                if (!cancelled) {
+                  setFee({
+                    status: "unavailable",
+                    label: "Fee estimate unavailable."
+                  });
+                  setFeeLoading(false);
+                }
+                return;
+              }
+              const amountWei = parseUnits(amount, tok.decimals);
+              const est = await estimateErc20TransferFee({
+                client,
+                account: walletAddress,
+                token: tok.address as Address,
+                to,
+                amountWei,
+                nativeSymbol,
+                nativePriceUsd
+              });
+              if (!cancelled) {
+                setFee(est);
+                setFeeLoading(false);
+              }
             }
-            const amountWei = parseUnits(amount, tok.decimals);
-            const est = await estimateErc20TransferFee({
-              client,
-              account: walletAddress,
-              token: tok.address as Address,
-              to,
-              amountWei,
-              nativeSymbol,
-              nativePriceUsd
-            });
+            return;
+          }
+          if (slippageVal === null) {
             if (!cancelled) {
-              setFee(est);
+              setQuote({ status: "unavailable", label: "Quote unavailable." });
+              setFeeLoading(false);
+            }
+            return;
+          }
+          const q = await quoteSwapRoute({
+            client,
+            chain,
+            tokenInSymbol: asset,
+            tokenOutSymbol: tokenOut,
+            amountIn: amount,
+            slippagePct: slippageVal
+          });
+          if (cancelled) return;
+          setQuote(q);
+          try {
+            const [gasPrice, nativePriceUsd] = await Promise.all([
+              client.getGasPrice(),
+              loadNativePriceUsd(chain)
+            ]);
+            if (cancelled) return;
+            setFee(swapFeeFromGasPrice(gasPrice, nativeSymbol, nativePriceUsd));
+            setFeeLoading(false);
+          } catch {
+            if (!cancelled) {
+              setFee({
+                status: "unavailable",
+                label: "Fee estimate unavailable."
+              });
               setFeeLoading(false);
             }
           }
-          return;
-        }
-        if (slippageVal === null) {
-          if (!cancelled) {
-            setQuote({ status: "unavailable", label: "Quote unavailable." });
-            setFeeLoading(false);
-          }
-          return;
-        }
-        const q = await quoteSwapRoute({
-          client,
-          chain,
-          tokenInSymbol: asset,
-          tokenOutSymbol: tokenOut,
-          amountIn: amount,
-          slippagePct: slippageVal
-        });
-        if (cancelled) return;
-        setQuote(q);
-        try {
-          const [gasPrice, nativePriceUsd] = await Promise.all([
-            client.getGasPrice(),
-            loadNativePriceUsd(chain)
-          ]);
-          if (cancelled) return;
-          setFee(swapFeeFromGasPrice(gasPrice, nativeSymbol, nativePriceUsd));
-          setFeeLoading(false);
         } catch {
+          // parseUnits throws on amounts like "1e-3", "+1", or " 1".
           if (!cancelled) {
-            setFee({ status: "unavailable", label: "Fee estimate unavailable." });
+            setFee({
+              status: "unavailable",
+              label: "Fee estimate unavailable."
+            });
             setFeeLoading(false);
           }
         }
-      } catch {
-        // parseUnits throws on amounts like "1e-3", "+1", or " 1".
-        if (!cancelled) {
-          setFee({ status: "unavailable", label: "Fee estimate unavailable." });
-          setFeeLoading(false);
-        }
-      }
-    })();
+      })();
+    }, 150);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
     };
   }, [
     action,

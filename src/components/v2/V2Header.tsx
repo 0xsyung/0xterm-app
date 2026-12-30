@@ -24,6 +24,19 @@ function truncateAddress(addr: string): string {
   return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
 }
 
+function HeaderClock({
+  className
+}: {
+  className: string;
+}) {
+  const [clock, setClock] = useState(() => formatLocalHms(new Date()));
+  useEffect(() => {
+    const id = setInterval(() => setClock(formatLocalHms(new Date())), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return <span className={className}>{clock}</span>;
+}
+
 export default function V2Header({
   theme,
   nav,
@@ -45,12 +58,6 @@ export default function V2Header({
   networkMode?: V2NetworkMode;
   onToggleNetworkMode?: () => void;
 }) {
-  const [clock, setClock] = useState(() => formatLocalHms(new Date()));
-  useEffect(() => {
-    const id = setInterval(() => setClock(formatLocalHms(new Date())), 1000);
-    return () => clearInterval(id);
-  }, []);
-
   const connected = !!(isWalletConnected && walletAddress);
   const isTestnet = networkMode === "testnet";
 
@@ -79,13 +86,11 @@ export default function V2Header({
             0xTERM
           </span>
         </div>
-        <span
+        <HeaderClock
           className={`tabular-nums text-[10px] shrink-0 ${theme.muted} ${
             connected ? "hidden sm:inline" : ""
           }`}
-        >
-          {clock}
-        </span>
+        />
         {onToggleNetworkMode ? (
           <button
             type="button"

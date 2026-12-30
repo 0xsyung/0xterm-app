@@ -92,7 +92,7 @@ const metadata = {
   name: '0xTERM',
   description: 'Multi-chain portfolio manager',
   url: 'https://app.0xterm.xyz',
-  icons: ['https://avatars.githubusercontent.com/u/37784886']
+  icons: ['https://app.0xterm.xyz/logo.svg']
 }
 
 /** MetaMask — WalletConnect QR remains available via AppKit protocol path. */

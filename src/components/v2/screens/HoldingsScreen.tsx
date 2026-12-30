@@ -72,9 +72,18 @@ export default function HoldingsScreen({
   );
   const hlNetwork = networkMode === "testnet" ? "testnet" : "mainnet";
   const [chip, setChip] = useState<V2ChainChipId>("all");
-  const [selected, setSelected] = useState<V2HoldingRow | null>(null);
+  const [selectedEntry, setSelectedEntry] = useState<{
+    owner: string | undefined;
+    row: V2HoldingRow;
+  } | null>(null);
   const [showPositions, setShowPositions] = useState(false);
   const { address: walletAddress } = useAccount();
+  const selected =
+    selectedEntry && selectedEntry.owner === walletAddress
+      ? selectedEntry.row
+      : null;
+  const setSelected = (row: V2HoldingRow | null) =>
+    setSelectedEntry(row ? { owner: walletAddress, row } : null);
   const [positionsStatus, setPositionsStatus] = useState<
     "idle" | "loading" | "ok" | "error"
   >("idle");
@@ -85,24 +94,30 @@ export default function HoldingsScreen({
 
   useEffect(() => {
     if (!showPositions || !walletAddress) {
-      if (!showPositions) {
-        setPositionsStatus("idle");
-        setPositions([]);
-      }
+      setPositionsStatus("idle");
+      setPositions([]);
       return;
     }
     let cancelled = false;
+    setPositions([]);
     setPositionsStatus("loading");
-    void loadV2OpenPositions(walletAddress, hlNetwork).then((res) => {
-      if (cancelled) return;
-      if (res.status === "ok") {
-        setPositions(res.positions);
-        setPositionsStatus("ok");
-      } else {
+    void loadV2OpenPositions(walletAddress, hlNetwork).then(
+      (res) => {
+        if (cancelled) return;
+        if (res.status === "ok") {
+          setPositions(res.positions);
+          setPositionsStatus("ok");
+        } else {
+          setPositions([]);
+          setPositionsStatus("error");
+        }
+      },
+      () => {
+        if (cancelled) return;
         setPositions([]);
         setPositionsStatus("error");
       }
-    });
+    );
     return () => {
       cancelled = true;
     };
@@ -392,8 +407,8 @@ export default function HoldingsScreen({
         </p>
       ) : (
         <ul className="flex flex-col gap-1" data-testid="v2-holdings-list">
-          {filtered.map((h) => (
-            <li key={`${h.chainId}-${h.symbol}`}>
+          {filtered.map((h, idx) => (
+            <li key={`${h.chainId}:${h.address || h.type || ""}:${h.symbol}:${idx}`}>
               <button
                 type="button"
                 className={`w-full text-left min-h-[44px] px-3 py-2 border ${theme.border} ${theme.cardBg} ${theme.rounded} ${BTN_TOUCH}`}

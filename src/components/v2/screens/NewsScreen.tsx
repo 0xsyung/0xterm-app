@@ -6,7 +6,7 @@
  */
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ThemeConfig } from "@/components/terminal/types";
 import { BTN_TOUCH } from "@/components/terminal/ui/buttonClasses";
 import {
@@ -18,7 +18,9 @@ import {
   categoryOf,
   fetchNewsHeadlines,
   formatNewsAsOf,
+  isSafeArticleUrl,
   newsThumbStyle,
+  sanitizeNewsImageUrl,
   type NewsReaderCategoryFilter
 } from "@/components/terminal/news";
 import {
@@ -46,11 +48,9 @@ function Thumb({
   imageUrl?: string | null;
 }) {
   const thumb = newsThumbStyle(sourceName, theme);
-  const [imgFailed, setImgFailed] = useState(false);
-  useEffect(() => {
-    setImgFailed(false);
-  }, [imageUrl]);
-  const showImg = Boolean(imageUrl) && !imgFailed;
+  const safeImageUrl = sanitizeNewsImageUrl(imageUrl || "") || "";
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const showImg = Boolean(safeImageUrl) && failedUrl !== safeImageUrl;
   const monogram = (
     <span
       data-testid="v2-news-thumb-monogram"
@@ -86,10 +86,10 @@ function Thumb({
       >
         {monogram}
         <img
-          src={imageUrl as string}
+          src={safeImageUrl}
           alt=""
           className="absolute inset-0 w-full h-full max-w-full object-cover"
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedUrl(safeImageUrl)}
         />
       </div>
     </div>
@@ -116,15 +116,10 @@ function NewsCard({
     variant === "lead"
       ? "text-base font-bold leading-snug line-clamp-3"
       : "text-sm font-bold leading-snug line-clamp-2";
-  return (
-    <a
-      href={article.url}
-      target="_blank"
-      rel="noopener noreferrer"
-      data-testid="v2-news-card"
-      data-variant={variant}
-      className={`block w-full min-h-[44px] p-3 space-y-1.5 text-left border ${theme.border} ${theme.cardBg} ${theme.rounded} outline-none focus-visible:shadow-[0_0_0_1px_rgba(110,231,183,0.12)]`}
-    >
+  const safeHref = isSafeArticleUrl(article.url) ? article.url : undefined;
+  const cardClass = `block w-full min-h-[44px] p-3 space-y-1.5 text-left border ${theme.border} ${theme.cardBg} ${theme.rounded} outline-none focus-visible:shadow-[0_0_0_1px_rgba(110,231,183,0.12)]`;
+  const inner = (
+    <>
       <Thumb
         sourceName={article.sourceName}
         theme={theme}
@@ -145,6 +140,29 @@ function NewsCard({
       >
         {meta}
       </div>
+    </>
+  );
+  if (!safeHref) {
+    return (
+      <div
+        data-testid="v2-news-card"
+        data-variant={variant}
+        className={cardClass}
+      >
+        {inner}
+      </div>
+    );
+  }
+  return (
+    <a
+      href={safeHref}
+      target="_blank"
+      rel="noopener noreferrer"
+      data-testid="v2-news-card"
+      data-variant={variant}
+      className={cardClass}
+    >
+      {inner}
     </a>
   );
 }
@@ -200,12 +218,14 @@ export default function NewsScreen({ theme }: { theme: ThemeConfig }) {
     };
   }, [refreshLocal]);
 
-  const searched = searchNewsArticles(articles, query);
-  const categorized =
-    category === "All"
-      ? searched
-      : searched.filter((a) => categoryOf(a.title) === category);
-  const results = sortNewsForEditorial(categorized, asOf);
+  const results = useMemo(() => {
+    const searched = searchNewsArticles(articles, query);
+    const categorized =
+      category === "All"
+        ? searched
+        : searched.filter((a) => categoryOf(a.title) === category);
+    return sortNewsForEditorial(categorized, asOf);
+  }, [articles, query, category, asOf]);
   const searching = query.trim().length > 0;
   const lead = results[0];
   const supporting = results.slice(1, 3);
