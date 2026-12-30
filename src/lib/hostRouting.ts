@@ -132,7 +132,7 @@ export function stripAppPrefix(pathname: string): string | null {
   if (!p.startsWith("/")) p = `/${p}`;
   if (p === "/app" || p === "/app/") return "/";
   if (p.startsWith("/app/")) {
-    const rest = p.slice("/app".length); // begins with /
+    const rest = p.slice("/app".length).replace(/^[\\/]+/, "/");
     return rest.length > 0 ? rest : "/";
   }
   return null;
@@ -144,7 +144,27 @@ export type RedirectDecision = {
 };
 
 function normalizePath(rest: string): string {
-  return rest === "/" ? "/" : rest.replace(/\/+$/, "") || "/";
+  const safe = rest.replace(/^[\\/]+/, "/");
+  return safe === "/" ? "/" : safe.replace(/\/+$/, "") || "/";
+}
+
+/**
+ * Defense-in-depth check before passing a redirect target to location.replace.
+ * Only permits same-origin targets or the canonical APP_ORIGIN.
+ */
+export function isSafeRedirectHref(
+  href: string,
+  currentOrigin: string
+): boolean {
+  try {
+    const resolved = new URL(href, currentOrigin);
+    if (resolved.protocol !== "https:" && resolved.protocol !== "http:") {
+      return false;
+    }
+    return resolved.origin === currentOrigin || resolved.origin === APP_ORIGIN;
+  } catch {
+    return false;
+  }
 }
 
 /**

@@ -8,6 +8,7 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
+  isSafeRedirectHref,
   resolveHostRedirect,
   shouldRenderTerminalAtAppPath,
   shouldShowLanding
@@ -37,9 +38,9 @@ export function RootHostGate({
   const [surface, setSurface] = useState<RootSurface>("pending");
 
   useEffect(() => {
-    const { hostname, pathname, search } = window.location;
+    const { hostname, pathname, search, origin } = window.location;
     const redirect = resolveHostRedirect({ hostname, pathname, search });
-    if (redirect) {
+    if (redirect && isSafeRedirectHref(redirect.href, origin)) {
       setSurface("redirecting");
       window.location.replace(redirect.href);
       return;
@@ -68,9 +69,9 @@ export function AppPathHostGate({ terminal }: { terminal: ReactNode }) {
   const [surface, setSurface] = useState<AppSurface>("pending");
 
   useEffect(() => {
-    const { hostname, pathname, search } = window.location;
+    const { hostname, pathname, search, origin } = window.location;
     const redirect = resolveHostRedirect({ hostname, pathname, search });
-    if (redirect) {
+    if (redirect && isSafeRedirectHref(redirect.href, origin)) {
       setSurface("redirecting");
       window.location.replace(redirect.href);
       return;

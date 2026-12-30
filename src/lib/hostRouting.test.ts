@@ -10,6 +10,7 @@ import {
   APP_ORIGIN,
   classifyHost,
   isLocalDevHost,
+  isSafeRedirectHref,
   normalizeHostname,
   resolveHostRedirect,
   shouldBootTerminalAtRoot,
@@ -190,6 +191,44 @@ describe("resolveHostRedirect", () => {
         search: "?x=1"
       })
     ).toEqual({ href: "/foo?x=1" });
+  });
+
+  it("blocks protocol-relative and backslash open redirects under /app", () => {
+    expect(stripAppPrefix("/app//evil.example")).toBe("/evil.example");
+    expect(stripAppPrefix("/app///evil.example")).toBe("/evil.example");
+    expect(stripAppPrefix("/app/\\evil.example")).toBe("/evil.example");
+
+    expect(
+      resolveHostRedirect({
+        hostname: APP_HOST,
+        pathname: "/app//evil.example",
+        search: "?a=1"
+      })
+    ).toEqual({ href: "/evil.example?a=1" });
+
+    expect(
+      resolveHostRedirect({
+        hostname: APP_HOST,
+        pathname: "/app/\\evil.example",
+        search: ""
+      })
+    ).toEqual({ href: "/evil.example" });
+  });
+
+  it("isSafeRedirectHref permits only same-origin or APP_ORIGIN http(s) targets", () => {
+    expect(isSafeRedirectHref("/foo?a=1", "https://app.0xterm.xyz")).toBe(true);
+    expect(isSafeRedirectHref(`${APP_ORIGIN}/`, "https://0xterm.xyz")).toBe(
+      true
+    );
+    expect(
+      isSafeRedirectHref("//evil.example/phish", "https://app.0xterm.xyz")
+    ).toBe(false);
+    expect(
+      isSafeRedirectHref("https://evil.example/", "https://app.0xterm.xyz")
+    ).toBe(false);
+    expect(
+      isSafeRedirectHref("javascript:alert(1)", "https://app.0xterm.xyz")
+    ).toBe(false);
   });
 });
 

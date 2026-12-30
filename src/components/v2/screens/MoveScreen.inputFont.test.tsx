@@ -11,10 +11,12 @@ import { useEffect } from "react";
 
 vi.mock("wagmi", () => ({
   useAccount: () => ({
-    address: "0x18aE8E344728339b70258d13B73D28B95061cEcA" as `0x${string}`
+    address: "0x18aE8E344728339b70258d13B73D28B95061cEcA" as `0x${string}`,
+    chainId: 1
   }),
   usePublicClient: () => null,
-  useSendTransaction: () => ({ sendTransactionAsync: vi.fn() })
+  useSendTransaction: () => ({ sendTransactionAsync: vi.fn() }),
+  useSwitchChain: () => ({ switchChainAsync: vi.fn() })
 }));
 
 import MoveScreen from "./MoveScreen";

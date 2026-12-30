@@ -16,10 +16,10 @@ import {
   type PublicClient
 } from "viem";
 import {
-  COMMON_TOKENS,
   DEX_REGISTRY,
   NATIVE_TOKEN_ADDRESS,
   WRAPPED_NATIVE,
+  findCommonToken,
   uniV2FactoryAbi,
   uniV2PairAbi
 } from "@/components/terminal/constants";
@@ -46,26 +46,60 @@ export type SwapQuote =
     }
   | { status: "unavailable"; label: string };
 
+export const MAX_SLIPPAGE_PCT = 50;
+
+/**
+ * Parse a user-entered slippage percentage. Empty input defaults to 0.5%.
+ * Explicit "0" is preserved as 0 (not coerced to 0.5). Negative, non-finite,
+ * or > MAX_SLIPPAGE_PCT values return null so callers refuse unsafe quotes.
+ */
+export function parseSlippagePct(raw: string | number): number | null {
+  if (typeof raw === "number") {
+    return Number.isFinite(raw) && raw >= 0 && raw <= MAX_SLIPPAGE_PCT
+      ? raw
+      : null;
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return 0.5;
+  const n = Number(trimmed);
+  if (!Number.isFinite(n) || n < 0 || n > MAX_SLIPPAGE_PCT) return null;
+  return n;
+}
+
 const ERC20_TRANSFER_ABI = parseAbi([
   "function transfer(address to, uint256 amount) returns (bool)"
 ]);
 
-type Resolved = {
+export type ResolvedMoveToken = {
   address: Address;
   symbol: string;
   decimals: number;
   isNative: boolean;
 };
 
-function resolveKnownToken(symbol: string, chain: Chain): Resolved | null {
+/**
+ * Strictly check whether `symbol` is the native gas currency of `chain`.
+ * Never treats "ETH" as native on non-ETH chains (e.g. Polygon POL, HyperEVM HYPE).
+ */
+export function isNativeSymbolForChain(
+  symbol: string,
+  chain: Chain | undefined
+): boolean {
+  const sym = symbol.trim().toUpperCase();
+  if (!chain || !sym) return false;
+  if (sym === chain.nativeCurrency.symbol.toUpperCase()) return true;
+  if (chain.id === 137 && (sym === "POL" || sym === "MATIC")) return true;
+  if (chain.id === 999 && sym === "HYPE") return true;
+  return false;
+}
+
+export function resolveKnownToken(
+  symbol: string,
+  chain: Chain
+): ResolvedMoveToken | null {
   const sym = symbol.trim().toUpperCase();
   if (!sym) return null;
-  if (
-    sym === chain.nativeCurrency.symbol.toUpperCase() ||
-    sym === "ETH" ||
-    (chain.id === 137 && sym === "POL") ||
-    (chain.id === 999 && sym === "HYPE")
-  ) {
+  if (isNativeSymbolForChain(sym, chain)) {
     return {
       address: NATIVE_TOKEN_ADDRESS as Address,
       symbol: chain.nativeCurrency.symbol,
@@ -73,15 +107,15 @@ function resolveKnownToken(symbol: string, chain: Chain): Resolved | null {
       isNative: true
     };
   }
-  const table = COMMON_TOKENS[chain.id];
-  if (!table) return null;
-  const hit = table[sym];
+  const hit = findCommonToken(chain.id, symbol);
   if (!hit) return null;
+  const isNative =
+    hit.address.toLowerCase() === NATIVE_TOKEN_ADDRESS.toLowerCase();
   return {
     address: hit.address as Address,
     symbol: hit.symbol || sym,
     decimals: hit.decimals,
-    isNative: false
+    isNative
   };
 }
 
@@ -108,10 +142,11 @@ export async function estimateSendFee(opts: {
     }
     const wei = gas * fee;
     const nativeAmount = formatEther(wei);
-    const usd =
+    const rawUsd =
       opts.nativePriceUsd != null && Number.isFinite(opts.nativePriceUsd)
         ? Number(nativeAmount) * opts.nativePriceUsd
         : null;
+    const usd = rawUsd != null && Number.isFinite(rawUsd) ? rawUsd : null;
     const usdPart =
       usd != null
         ? " (≈ $" +
@@ -159,10 +194,11 @@ export async function estimateErc20TransferFee(opts: {
     }
     const wei = gas * fee;
     const nativeAmount = formatEther(wei);
-    const usd =
+    const rawUsd =
       opts.nativePriceUsd != null && Number.isFinite(opts.nativePriceUsd)
         ? Number(nativeAmount) * opts.nativePriceUsd
         : null;
+    const usd = rawUsd != null && Number.isFinite(rawUsd) ? rawUsd : null;
     const usdPart =
       usd != null
         ? " (≈ $" +
@@ -219,6 +255,9 @@ export async function quoteSwapRoute(opts: {
     const amountNum = Number(opts.amountIn);
     if (!Number.isFinite(amountNum) || amountNum <= 0) return unavailable();
 
+    const slip = parseSlippagePct(opts.slippagePct);
+    if (slip === null) return unavailable();
+
     const dex = pickDex(opts.chain.id);
     if (!dex) return unavailable();
 
@@ -234,6 +273,13 @@ export async function quoteSwapRoute(opts: {
     const addrOut = toToken.isNative
       ? ((wrapped as Address) || toToken.address)
       : toToken.address;
+    if (
+      addrIn.toLowerCase() === addrOut.toLowerCase() ||
+      addrIn.toLowerCase() === NATIVE_TOKEN_ADDRESS.toLowerCase() ||
+      addrOut.toLowerCase() === NATIVE_TOKEN_ADDRESS.toLowerCase()
+    ) {
+      return unavailable();
+    }
 
     let expectedOutWei = 0n;
     if (dex.type === "V2") {
@@ -272,7 +318,6 @@ export async function quoteSwapRoute(opts: {
     }
     if (expectedOutWei <= 0n) return unavailable();
 
-    const slip = Number.isFinite(opts.slippagePct) ? opts.slippagePct : 0.5;
     const tolerated =
       (expectedOutWei * BigInt(Math.round(slip * 100))) / 10000n;
     const minOutWei =
@@ -422,10 +467,11 @@ export function swapFeeFromGasPrice(
     return { status: "unavailable", label: "Fee estimate unavailable." };
   }
   const nativeAmount = formatEther(250000n * gasPrice);
-  const usd =
+  const rawUsd =
     nativePriceUsd != null && Number.isFinite(nativePriceUsd)
       ? Number(nativeAmount) * nativePriceUsd
       : null;
+  const usd = rawUsd != null && Number.isFinite(rawUsd) ? rawUsd : null;
   const usdPart =
     usd != null
       ? " (≈ $" +
@@ -445,6 +491,7 @@ const MOVE_KNOWN_ERRORS = new Set([
   "Quote unavailable.",
   "Approval transaction reverted.",
   "Approval reset transaction reverted.",
+  "Transaction reverted.",
   "Token not recognized for send.",
   "Network client unavailable."
 ]);
@@ -518,6 +565,7 @@ export function formatMoveTxError(err: unknown): string {
  * significant digits, so a real fee never displays as $0.
  */
 export function formatFeeUsd(usd: number): string {
+  if (!Number.isFinite(usd)) return "—";
   const abs = Math.abs(usd);
   if (abs === 0 || abs >= 0.005) {
     return usd.toLocaleString(undefined, { maximumFractionDigits: 2 });

@@ -389,15 +389,78 @@ describe("formatPnl*", () => {
     expect(formatPnlUsdSigned(12.345)).toBe("+$12.35");
     expect(formatPnlUsdSigned(-5.1)).toBe("-$5.10");
     expect(formatPnlUsdSigned(0)).toBe("$0.00");
-    // formatPnlUsd is absolute (no forced sign) — callers decorate.
-    expect(formatPnlUsd(-3)).toBe("$3.00");
+    expect(formatPnlUsd(-3)).toBe("-$3.00");
     expect(formatPnlUsd(3)).toBe("+$3.00");
+    expect(formatPnlUsd(0)).toBe("$0.00");
   });
 
   it("formats pct with sign", () => {
     expect(formatPnlPct(12.345)).toBe("+12.35%");
     expect(formatPnlPct(-1.5)).toBe("-1.50%");
     expect(formatPnlPct(0)).toBe("0.00%");
+  });
+});
+
+describe("cross-token pair isolation", () => {
+  it("does not assign another token's pair price when a token has no pair in batch", async () => {
+    const TOKEN_A = "0x1111111111111111111111111111111111111111" as const;
+    const TOKEN_B = "0x2222222222222222222222222222222222222222" as const;
+    const holdings: PnlHolding[] = [
+      {
+        chainId: 1,
+        chainName: "Ethereum",
+        symbol: "TOKA",
+        type: "erc20",
+        address: TOKEN_A,
+        balance: "1",
+        priceUsd: null,
+        valueUsd: null,
+        change24h: null,
+        priceSource: "api",
+        isTestnet: false
+      },
+      {
+        chainId: 1,
+        chainName: "Ethereum",
+        symbol: "TOKB",
+        type: "erc20",
+        address: TOKEN_B,
+        balance: "1",
+        priceUsd: null,
+        valueUsd: null,
+        change24h: null,
+        priceSource: "api",
+        isTestnet: false
+      }
+    ];
+    const fetchImpl = vi.fn(async () => ({
+      ok: true,
+      json: async () => [
+        {
+          chainId: "ethereum",
+          pairAddress: "0xpairA",
+          priceUsd: "500",
+          liquidity: { usd: 1_000_000 },
+          baseToken: { symbol: "TOKA", address: TOKEN_A },
+          quoteToken: { symbol: "USDC", address: "0xusdc" }
+        }
+      ]
+    }));
+
+    const attached = await attachPairIdentities(
+      holdings,
+      fetchImpl as unknown as typeof fetch
+    );
+    expect(attached[0]!.priceUsd).toBe(500);
+    expect(attached[1]!.priceUsd).toBeNull();
+    expect(attached[1]!.pairAddress).toBeUndefined();
+
+    const marked = await refreshPnlMarks(
+      holdings,
+      fetchImpl as unknown as typeof fetch
+    );
+    expect(marked.holdings[0]!.priceUsd).toBe(500);
+    expect(marked.holdings[1]!.priceUsd).toBeNull();
   });
 });
 

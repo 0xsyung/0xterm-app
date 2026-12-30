@@ -6,10 +6,10 @@
  */
 import { isAddress, getAddress, type Address } from "viem";
 import {
-  COMMON_TOKENS,
   DEXSCREENER_CHAIN,
   NATIVE_TOKEN_ADDRESS,
-  WRAPPED_NATIVE
+  WRAPPED_NATIVE,
+  findCommonToken
 } from "./constants";
 import {
   DEX_FETCH_FAILED_MSG,
@@ -259,9 +259,8 @@ const lookupCommonToken = (
   symbol: string,
   activeChainId: number | null
 ): { chainId: number; address: Address; isNative: boolean } | null => {
-  const upper = symbol.toUpperCase();
   const tryChain = (cid: number) => {
-    const t = COMMON_TOKENS[cid]?.[upper];
+    const t = findCommonToken(cid, symbol);
     if (!t) return null;
     return {
       chainId: cid,

@@ -222,4 +222,78 @@ describe("moveEstimate edge cases", () => {
     });
     expect(q.status).toBe("unavailable");
   });
+
+  it("never treats ETH as native on Polygon or HyperEVM", async () => {
+    const { isNativeSymbolForChain, resolveKnownToken } = await import("./moveEstimate");
+    const { polygon, hyperEvm } = await import("viem/chains");
+    expect(isNativeSymbolForChain("ETH", mainnet)).toBe(true);
+    expect(isNativeSymbolForChain("ETH", polygon)).toBe(false);
+    expect(isNativeSymbolForChain("ETH", hyperEvm)).toBe(false);
+    expect(isNativeSymbolForChain("POL", polygon)).toBe(true);
+    expect(isNativeSymbolForChain("HYPE", hyperEvm)).toBe(true);
+    expect(resolveKnownToken("ETH", polygon)).toBeNull();
+    expect(resolveKnownToken("ETH", hyperEvm)).toBeNull();
+    expect(resolveKnownToken("POL", polygon)?.isNative).toBe(true);
+    expect(resolveKnownToken("HYPE", hyperEvm)?.isNative).toBe(true);
+  });
+
+  it("resolves mixed-case COMMON_TOKENS symbols (cbBTC, cbETH, pUSD)", async () => {
+    const { resolveKnownToken } = await import("./moveEstimate");
+    const { base, polygon } = await import("viem/chains");
+    expect(resolveKnownToken("cbBTC", mainnet)?.symbol).toBe("cbBTC");
+    expect(resolveKnownToken("CBBTC", base)?.symbol).toBe("cbBTC");
+    expect(resolveKnownToken("cbeth", mainnet)?.symbol).toBe("cbETH");
+    expect(resolveKnownToken("pUSD", polygon)?.symbol).toBe("pUSD");
+    expect(resolveKnownToken("pusd", polygon)?.symbol).toBe("pUSD");
+  });
+
+  it("parses slippage accurately (0 preserved, negative and >50 rejected)", async () => {
+    const { parseSlippagePct } = await import("./moveEstimate");
+    expect(parseSlippagePct("")).toBe(0.5);
+    expect(parseSlippagePct("0")).toBe(0);
+    expect(parseSlippagePct("0.5")).toBe(0.5);
+    expect(parseSlippagePct("50")).toBe(50);
+    expect(parseSlippagePct("-1")).toBeNull();
+    expect(parseSlippagePct("50.1")).toBeNull();
+    expect(parseSlippagePct("100")).toBeNull();
+    expect(parseSlippagePct("abc")).toBeNull();
+  });
+
+  it("rejects self-swap and invalid slippage in quoteSwapRoute", async () => {
+    const client = { readContract: vi.fn() } as unknown as PublicClient;
+    const selfEth = await quoteSwapRoute({
+      client,
+      chain: mainnet,
+      tokenInSymbol: "ETH",
+      tokenOutSymbol: "ETH",
+      amountIn: "1",
+      slippagePct: 0.5
+    });
+    expect(selfEth.status).toBe("unavailable");
+    const wrapSelf = await quoteSwapRoute({
+      client,
+      chain: mainnet,
+      tokenInSymbol: "ETH",
+      tokenOutSymbol: "WETH",
+      amountIn: "1",
+      slippagePct: 0.5
+    });
+    expect(wrapSelf.status).toBe("unavailable");
+    const badSlip = await quoteSwapRoute({
+      client,
+      chain: mainnet,
+      tokenInSymbol: "ETH",
+      tokenOutSymbol: "USDC",
+      amountIn: "1",
+      slippagePct: 100
+    });
+    expect(badSlip.status).toBe("unavailable");
+    expect(client.readContract).not.toHaveBeenCalled();
+  });
+
+  it("handles non-finite values in formatFeeUsd without throwing", async () => {
+    const { formatFeeUsd } = await import("./moveEstimate");
+    expect(formatFeeUsd(Number.NaN)).toBe("—");
+    expect(formatFeeUsd(Number.POSITIVE_INFINITY)).toBe("—");
+  });
 });

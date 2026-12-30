@@ -104,7 +104,7 @@ export function oldestFillTimeMs(
 export function mapHlFillsToHistory(fills: readonly HlUserFill[]): V2PnlHistoryRow[] {
   const rows: V2PnlHistoryRow[] = [];
   for (const f of fills) {
-    if (!f || f.time == null) continue;
+    if (!f || f.time == null || !Number.isFinite(f.time)) continue;
     const qtyNum = Number(f.sz);
     const pxNum = Number(f.px);
     if (!Number.isFinite(qtyNum) || qtyNum === 0) continue;

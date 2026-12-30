@@ -38,19 +38,100 @@ function isAllowed(url) {
   }
 }
 
+const FETCH_TIMEOUT_MS = 10_000;
+const MAX_FEED_BYTES = 2 * 1024 * 1024;
+const MAX_REDIRECT_HOPS = 2;
+
+async function readBoundedText(res, maxBytes) {
+  const lenHeader = res.headers.get("content-length");
+  if (lenHeader) {
+    const declared = Number(lenHeader);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      await res.body?.cancel?.();
+      throw new Error("feed exceeds max size");
+    }
+  }
+  if (!res.body) {
+    const buf = new Uint8Array(await res.arrayBuffer());
+    if (buf.byteLength > maxBytes) throw new Error("feed exceeds max size");
+    return new TextDecoder("utf-8").decode(buf);
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error("feed exceeds max size");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const c of chunks) {
+    out.set(c, offset);
+    offset += c.byteLength;
+  }
+  return new TextDecoder("utf-8").decode(out);
+}
+
+function stripWww(host) {
+  return host.toLowerCase().replace(/^www\./, "");
+}
+
+function isSafeSamePublisherRedirect(nextHref, initialUrl) {
+  try {
+    const next = new URL(nextHref);
+    const base = new URL(initialUrl);
+    if (next.protocol !== "https:") return false;
+    if (next.username || next.password) return false;
+    if (next.port && next.port !== "443") return false;
+    return stripWww(next.hostname) === stripWww(base.hostname);
+  } catch {
+    return false;
+  }
+}
+
 async function fetchOne({ id, rssUrl }) {
   if (!isAllowed(rssUrl)) {
     throw new Error(`refusing non-allowlist URL for ${id}`);
   }
-  const res = await fetch(rssUrl, {
-    headers: {
-      Accept: "application/rss+xml, application/xml, text/xml, */*",
-      "User-Agent": "0xterm-news-cache/1.0 (+https://app.0xterm.xyz)"
-    },
-    redirect: "follow"
-  });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const text = await res.text();
+  let current = rssUrl;
+  let res = null;
+  for (let hop = 0; hop <= MAX_REDIRECT_HOPS; hop++) {
+    res = await fetch(current, {
+      headers: {
+        Accept: "application/rss+xml, application/xml, text/xml, */*",
+        "User-Agent": "0xterm-news-cache/1.0 (+https://app.0xterm.xyz)"
+      },
+      redirect: "manual",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+    });
+    if (res.status >= 300 && res.status < 400) {
+      const loc = res.headers.get("location");
+      await res.body?.cancel?.();
+      if (!loc || hop === MAX_REDIRECT_HOPS) {
+        throw new Error("redirect rejected");
+      }
+      const nextUrl = new URL(loc, current).href;
+      if (!isSafeSamePublisherRedirect(nextUrl, rssUrl)) {
+        throw new Error(`refusing redirect outside allowlist: ${nextUrl}`);
+      }
+      current = nextUrl;
+      continue;
+    }
+    break;
+  }
+  if (!res || !res.ok) throw new Error(`HTTP ${res?.status ?? "unknown"}`);
+  const text = await readBoundedText(res, MAX_FEED_BYTES);
   if (!text || text.length < 32) throw new Error("empty body");
   // Basic sanity: looks like XML/RSS/Atom
   if (!/<rss[\s>]/i.test(text) && !/<feed[\s>]/i.test(text)) {

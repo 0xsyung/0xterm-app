@@ -30,6 +30,7 @@ vi.mock("wagmi", () => ({
   useDisconnect: () => ({ disconnect: vi.fn() }),
   useConfig: () => wagmiConfigStub,
   useSendTransaction: () => ({ sendTransactionAsync: vi.fn() }),
+  useSwitchChain: () => ({ switchChainAsync: vi.fn() }),
   usePublicClient: () => undefined
 }));
 
