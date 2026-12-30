@@ -17,7 +17,6 @@ import {
 import type { V2MoveAction, V2PrimaryNav } from "./nav";
 import { V2_DEFAULT_NAV } from "./nav";
 import {
-  persistV2NetworkMode,
   readInitialV2NetworkMode,
   v2DefaultChainIdForMode,
   type V2NetworkMode
@@ -66,7 +65,6 @@ export function V2Provider({
   );
 
   const setNetworkMode = useCallback((next: V2NetworkMode) => {
-    persistV2NetworkMode(next);
     setNetworkModeState(next);
     setLastChainId(v2DefaultChainIdForMode(next));
     setPrefill({});

@@ -10,14 +10,12 @@ import type { PortfolioHolding } from "@/components/terminal/widgets/PortfolioWi
 import type { V2HoldingsFetcher } from "./holdingsGateway";
 import type { V2HistoryFetcher } from "./historyGateway";
 import {
-  V2_NETWORK_MODE_STORAGE_KEY,
   V2_TESTNET_CHAINS,
   V2_TESTNET_IDS,
   buildV2NetworkModeUrl,
   isV2ChainForMode,
   isV2Testnet,
   parseV2NetworkModeFromSearch,
-  persistV2NetworkMode,
   readInitialV2NetworkMode,
   v2ChainById,
   v2ChainShortName,
@@ -36,6 +34,7 @@ import { isNativeSymbolForChain, txExplorerUrl } from "./moveEstimate";
 const openMock = vi.fn(async () => undefined);
 const closeMock = vi.fn(async () => undefined);
 const disconnectMock = vi.fn();
+const disconnectAsyncMock = vi.fn<() => Promise<void>>(async () => {});
 const loadV2HoldingsMock = vi.fn<V2HoldingsFetcher>(async () => []);
 const loadV2PnlHistoryMock = vi.fn<V2HistoryFetcher>(async () => ({
   status: "ok" as const,
@@ -58,7 +57,10 @@ const wagmiConfigStub = {};
 
 vi.mock("wagmi", () => ({
   useAccount: () => accountState,
-  useDisconnect: () => ({ disconnect: disconnectMock }),
+  useDisconnect: () => ({
+    disconnect: disconnectMock,
+    disconnectAsync: disconnectAsyncMock
+  }),
   useConfig: () => wagmiConfigStub,
   usePublicClient: () => undefined,
   useSendTransaction: () => ({ sendTransactionAsync: vi.fn() }),
@@ -87,7 +89,6 @@ import V2Shell from "./V2Shell";
 
 describe("V2 Testnet network helpers", () => {
   beforeEach(() => {
-    window.sessionStorage.clear();
     window.history.replaceState({}, "", "/");
   });
 
@@ -112,7 +113,7 @@ describe("V2 Testnet network helpers", () => {
     expect(v2ChainById(11155111, "mainnet")).toBeUndefined();
   });
 
-  it("parses URL query params, persists to sessionStorage, and builds toggle URLs", () => {
+  it("uses URL query params as sole source of truth and builds toggle URLs", () => {
     expect(parseV2NetworkModeFromSearch("?testnet=1")).toBe("testnet");
     expect(parseV2NetworkModeFromSearch("?testnet=true")).toBe("testnet");
     expect(parseV2NetworkModeFromSearch("?network=testnet")).toBe("testnet");
@@ -121,15 +122,11 @@ describe("V2 Testnet network helpers", () => {
     expect(parseV2NetworkModeFromSearch("")).toBeNull();
 
     expect(readInitialV2NetworkMode()).toBe("mainnet");
-    persistV2NetworkMode("testnet");
-    expect(window.sessionStorage.getItem(V2_NETWORK_MODE_STORAGE_KEY)).toBe(
-      "testnet"
-    );
+    window.history.replaceState({}, "", "/?testnet=1");
     expect(readInitialV2NetworkMode()).toBe("testnet");
-
-    window.history.replaceState({}, "", "/?testnet=0");
+    // Navigating back to `/` immediately returns to Mainnet without stale storage stickiness.
+    window.history.replaceState({}, "", "/");
     expect(readInitialV2NetworkMode()).toBe("mainnet");
-    expect(window.sessionStorage.getItem(V2_NETWORK_MODE_STORAGE_KEY)).toBeNull();
 
     expect(buildV2NetworkModeUrl("https://app.0xterm.xyz/?foo=bar", "testnet")).toBe(
       "/?foo=bar&testnet=1"
@@ -230,11 +227,12 @@ describe("V2 Testnet network helpers", () => {
 
 describe("V2Shell Testnet toggle and session behavior", () => {
   beforeEach(() => {
-    window.sessionStorage.clear();
     window.history.replaceState({}, "", "/");
     openMock.mockClear();
     closeMock.mockClear();
     disconnectMock.mockClear();
+    disconnectAsyncMock.mockReset();
+    disconnectAsyncMock.mockResolvedValue(undefined);
     loadV2HoldingsMock.mockReset();
     loadV2HoldingsMock.mockResolvedValue([]);
     loadV2PnlHistoryMock.mockReset();
@@ -253,7 +251,6 @@ describe("V2Shell Testnet toggle and session behavior", () => {
 
   afterEach(() => {
     cleanup();
-    window.sessionStorage.clear();
     window.history.replaceState({}, "", "/");
   });
 
@@ -272,6 +269,40 @@ describe("V2Shell Testnet toggle and session behavior", () => {
     expect(shell.getAttribute("data-network-mode")).toBe("testnet");
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     expect(screen.getByTestId("v2-testnet-banner")).toBeTruthy();
+  });
+
+  it("awaits disconnectAsync before switching mode when a wallet is connected", async () => {
+    let resolveDisconnect!: () => void;
+    disconnectAsyncMock.mockImplementation(
+      () =>
+        new Promise<void>((r) => {
+          resolveDisconnect = r;
+        })
+    );
+    accountState = {
+      address: "0x1111111111111111111111111111111111111111",
+      isConnected: true,
+      chainId: 1
+    };
+
+    render(<V2Shell />);
+    const shell = screen.getByTestId("v2-shell");
+    const toggle = screen.getByTestId("v2-testnet-toggle");
+
+    await act(async () => {
+      fireEvent.click(toggle);
+    });
+    expect(disconnectAsyncMock).toHaveBeenCalledTimes(1);
+    expect(closeMock).toHaveBeenCalledTimes(1);
+    // Mode must not flip before disconnectAsync settles.
+    expect(shell.getAttribute("data-network-mode")).toBe("mainnet");
+
+    await act(async () => {
+      resolveDisconnect();
+    });
+    await waitFor(() => {
+      expect(shell.getAttribute("data-network-mode")).toBe("testnet");
+    });
   });
 
   it("keeps a Sepolia wallet connected in ?testnet=1 mode and queries testnet holdings/PnL", async () => {

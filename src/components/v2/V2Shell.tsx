@@ -36,7 +36,6 @@ import ReportsScreen from "./screens/ReportsScreen";
 import {
   buildV2NetworkModeUrl,
   isV2ChainForMode,
-  persistV2NetworkMode,
   type V2NetworkMode
 } from "./networks";
 import {
@@ -46,6 +45,8 @@ import {
 
 /** Background holdings retry interval while holdings is in error. */
 const HOLDINGS_RETRY_MS = 5_000;
+/** Upper bound to wait for async wallet disconnect before mode reload. */
+const MODE_DISCONNECT_TIMEOUT_MS = 800;
 
 function navigateToNetworkMode(next: V2NetworkMode): void {
   if (typeof window === "undefined") return;
@@ -61,7 +62,7 @@ function V2ShellInner() {
   const theme = getV2Theme();
   const { nav, setNav, setLastChainId, networkMode, setNetworkMode } = useV2();
   const { address, isConnected, chainId } = useAccount();
-  const { disconnect } = useDisconnect();
+  const { disconnect, disconnectAsync } = useDisconnect();
   const { open, close } = useAppKit();
   const wagmiConfig = useConfig();
   const hlNetwork = networkMode === "testnet" ? "testnet" : "mainnet";
@@ -80,17 +81,37 @@ function V2ShellInner() {
     disconnect();
   }, [disconnect]);
 
+  const togglingModeRef = useRef(false);
   const onToggleNetworkMode = useCallback(() => {
+    if (togglingModeRef.current) return;
+    togglingModeRef.current = true;
     const next: V2NetworkMode =
       networkMode === "testnet" ? "mainnet" : "testnet";
-    if (isConnected) {
-      disconnect();
-      void close();
+    const finish = () => {
+      setNetworkMode(next);
+      navigateToNetworkMode(next);
+      togglingModeRef.current = false;
+    };
+    if (!isConnected) {
+      finish();
+      return;
     }
-    persistV2NetworkMode(next);
-    setNetworkMode(next);
-    navigateToNetworkMode(next);
-  }, [networkMode, isConnected, disconnect, close, setNetworkMode]);
+    const disconnectTask = Promise.allSettled([
+      disconnectAsync ? disconnectAsync() : Promise.resolve(disconnect()),
+      close()
+    ]);
+    const timeoutTask = new Promise<void>((resolve) => {
+      window.setTimeout(resolve, MODE_DISCONNECT_TIMEOUT_MS);
+    });
+    void Promise.race([disconnectTask, timeoutTask]).finally(finish);
+  }, [
+    networkMode,
+    isConnected,
+    disconnect,
+    disconnectAsync,
+    close,
+    setNetworkMode
+  ]);
 
   const [staleBanner, setStaleBanner] = useState<string | null>(null);
   const clearingStaleRef = useRef(false);

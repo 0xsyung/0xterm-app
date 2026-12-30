@@ -195,6 +195,7 @@ export async function attachTestnetWallet(
             );
           }
           const tx = (params[0] || {}) as {
+            chainId?: string | number;
             to?: Address;
             value?: string;
             data?: Hex;
@@ -204,6 +205,14 @@ export async function attachTestnetWallet(
             maxPriorityFeePerGas?: string;
             nonce?: string;
           };
+          if (tx.chainId != null) {
+            const requestedChainId = Number(BigInt(tx.chainId));
+            if (requestedChainId !== currentChainId) {
+              throw new Error(
+                `Chain mismatch in eth_sendTransaction: tx.chainId=${requestedChainId}, provider chainId=${currentChainId}`
+              );
+            }
+          }
           const walletClient = createWalletClient({
             account,
             chain: entry.chain,

@@ -79,7 +79,11 @@ export default function V2Header({
             0xTERM
           </span>
         </div>
-        <span className={`tabular-nums text-[10px] shrink-0 ${theme.muted}`}>
+        <span
+          className={`tabular-nums text-[10px] shrink-0 ${theme.muted} ${
+            connected ? "hidden sm:inline" : ""
+          }`}
+        >
           {clock}
         </span>
         {onToggleNetworkMode ? (
@@ -93,7 +97,7 @@ export default function V2Header({
               theme,
               variant: isTestnet ? "warn" : "secondary",
               size: "md",
-              className: `shrink-0 uppercase tracking-wider text-[10px] px-2.5 ${
+              className: `shrink-0 uppercase tracking-wider text-[10px] px-2 sm:px-2.5 ${
                 isTestnet ? "font-bold" : theme.muted
               }`
             })}
@@ -116,7 +120,7 @@ export default function V2Header({
                   theme,
                   variant: "secondary",
                   size: "md",
-                  className: `font-mono tabular-nums px-3 ${theme.primary}`
+                  className: `font-mono tabular-nums px-2 sm:px-3 ${theme.primary}`
                 })}
               >
                 {truncateAddress(walletAddress!)}
@@ -130,7 +134,7 @@ export default function V2Header({
                   theme,
                   variant: "warn",
                   size: "md",
-                  className: "uppercase tracking-widest px-3"
+                  className: "uppercase tracking-widest px-2 sm:px-3"
                 })}
               >
                 Disconnect

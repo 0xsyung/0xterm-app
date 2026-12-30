@@ -17,7 +17,17 @@ import { formatEther, parseEther } from "viem";
 import { sepolia } from "viem/chains";
 import { attachTestnetWallet } from "../support/eip1193Wallet";
 
-const APP_PATH = process.env.RELEASE_URL?.trim() ? "/" : "/app/";
+function resolveAppPath(): string {
+  const raw = process.env.RELEASE_URL?.trim();
+  if (!raw) return "/app/";
+  try {
+    return new URL(raw).pathname || "/";
+  } catch {
+    return "/";
+  }
+}
+
+const APP_PATH = resolveAppPath();
 
 async function waitForShell(page: Page) {
   await expect(page.getByTestId("v2-shell")).toBeVisible({ timeout: 30_000 });
@@ -91,6 +101,14 @@ test.describe("Live Testnet Release Verification", () => {
     // 3. Connect injected EIP-6963 MetaMask wallet on Sepolia (11155111).
     await connectInjectedMetaMask(page, wallet.address);
     await expect(page.getByTestId("v2-stale-session-banner")).toHaveCount(0);
+
+    // 3b. Verify connected header does not overflow horizontally on 390px mobile.
+    await page.setViewportSize({ width: 390, height: 844 });
+    const headerOverflow = await page
+      .getByTestId("v2-header")
+      .evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(headerOverflow).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 1280, height: 844 });
 
     // 4. Holdings loads on testnets with testnet chain chips (no error state).
     await expect(page.getByTestId("v2-chain-chip-sep")).toBeVisible();

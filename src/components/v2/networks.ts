@@ -50,8 +50,6 @@ export const V2_TESTNET_IDS: readonly number[] = V2_TESTNET_CHAINS.map(
   (c) => c.id
 );
 
-export const V2_NETWORK_MODE_STORAGE_KEY = "0xterm_v2_network_mode";
-
 export function isV2Mainnet(chainId: number | null | undefined): boolean {
   if (chainId == null) return false;
   return (V2_MAINNET_IDS as readonly number[]).includes(chainId);
@@ -129,36 +127,13 @@ export function parseV2NetworkModeFromSearch(
   return null;
 }
 
-export function persistV2NetworkMode(mode: V2NetworkMode): void {
-  if (typeof window === "undefined") return;
-  try {
-    if (mode === "testnet") {
-      window.sessionStorage.setItem(V2_NETWORK_MODE_STORAGE_KEY, "testnet");
-    } else {
-      window.sessionStorage.removeItem(V2_NETWORK_MODE_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore restricted storage environments.
-  }
-}
-
+/**
+ * URL query string is the single source of truth so navigating back to `/`
+ * always lands cleanly on Mainnet, while `/?testnet=1` stays in Testnet mode.
+ */
 export function readInitialV2NetworkMode(): V2NetworkMode {
   if (typeof window === "undefined") return "mainnet";
-  const fromUrl = parseV2NetworkModeFromSearch(window.location.search);
-  if (fromUrl) {
-    persistV2NetworkMode(fromUrl);
-    return fromUrl;
-  }
-  try {
-    if (
-      window.sessionStorage.getItem(V2_NETWORK_MODE_STORAGE_KEY) === "testnet"
-    ) {
-      return "testnet";
-    }
-  } catch {
-    // Ignore restricted storage environments.
-  }
-  return "mainnet";
+  return parseV2NetworkModeFromSearch(window.location.search) ?? "mainnet";
 }
 
 /**
