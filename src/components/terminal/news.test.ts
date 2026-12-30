@@ -997,4 +997,13 @@ describe("newsThumbStyle / editorial date helpers (coverage)", () => {
   it("formatNewsEditorialDate returns em dash for null", () => {
     expect(formatNewsEditorialDate(null)).toBe("—");
   });
+
+  it("ignores out-of-range numeric entities without throwing RangeError", () => {
+    expect(sanitizeHeadline("ETH &#9999999; &amp; &#x110000; rally")).toBe(
+      "ETH & rally"
+    );
+    expect(
+      extractNewsExcerpt("<p>Body &#99999999; &#xdeadbeef; text.</p>", "Title")
+    ).toBe("Body text.");
+  });
 });

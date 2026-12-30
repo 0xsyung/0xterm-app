@@ -497,6 +497,71 @@ describe("quote-side DexScreener price", () => {
     );
     expect(q.priceUsd).toBeGreaterThan(55);
     expect(q.priceUsd).toBeLessThan(65);
+    // Base-token 24h change (-1%) must not be attributed to the quote token.
+    expect(q.change24h).toBeNull();
+  });
+
+  it("preserves change24h on native cache hits and expires after TTL", async () => {
+    const { getNativeQuoteUsd, NATIVE_PRICE_CACHE_TTL_MS } = await import(
+      "./pricing"
+    );
+    let now = 1_000_000;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      let price = "2400";
+      let chg = 2.5;
+      const fetchMock = vi.fn(async (url: string) => {
+        if (String(url).includes("/tokens/v1/")) {
+          return jsonRes([
+            usdPair({
+              priceUsd: price,
+              priceChange: { h24: chg },
+              baseToken: { symbol: "WETH", address: WETH }
+            })
+          ]);
+        }
+        return jsonRes({ pairs: [] });
+      });
+
+      const first = await getNativeQuoteUsd(
+        base,
+        fetchMock as unknown as typeof fetch
+      );
+      expect(first).toEqual({ priceUsd: 2400, change24h: 2.5 });
+
+      const cached = await getNativeQuoteUsd(
+        base,
+        fetchMock as unknown as typeof fetch
+      );
+      expect(cached).toEqual({ priceUsd: 2400, change24h: 2.5 });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      now += NATIVE_PRICE_CACHE_TTL_MS + 1;
+      price = "2550";
+      chg = 4.2;
+      const refreshed = await getNativeQuoteUsd(
+        base,
+        fetchMock as unknown as typeof fetch
+      );
+      expect(refreshed).toEqual({ priceUsd: 2550, change24h: 4.2 });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
+
+  it("does not duplicate fetchSearchPairs queries on miss", async () => {
+    const { getNativeQuoteUsd } = await import("./pricing");
+    const searchUrls: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/search")) {
+        searchUrls.push(String(url));
+        return jsonRes({ pairs: [] });
+      }
+      return jsonRes([]);
+    });
+    await getNativeQuoteUsd(polygon, fetchMock as unknown as typeof fetch);
+    expect(new Set(searchUrls).size).toBe(searchUrls.length);
   });
 });
 

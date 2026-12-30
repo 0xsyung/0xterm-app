@@ -31,6 +31,8 @@ export const viewport: Viewport = {
   interactiveWidget: "resizes-content"
 };
 
+const GA_ID = process.env.NEXT_PUBLIC_GA_ID?.trim() || "";
+
 export default function RootLayout({
   children
 }: {
@@ -40,7 +42,7 @@ export default function RootLayout({
     <html lang="en" className={plexMono.variable}>
       <body>
         {children}
-        <GoogleAnalytics gaId="G-K9JM491WTQ" />
+        {GA_ID ? <GoogleAnalytics gaId={GA_ID} /> : null}
       </body>
     </html>
   );

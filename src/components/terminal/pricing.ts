@@ -35,13 +35,18 @@ const tokenMetaAbi = parseAbi([
 const ONCHAIN_PRICE_MAX = 1_000_000;
 const ONCHAIN_PRICE_MIN = 1e-8;
 
-// Native token USD price via DexScreener (cache per chain in-memory), kept
-// together with the native token's own 24h change so a cache hit does not
+export const NATIVE_PRICE_CACHE_TTL_MS = 60_000;
+
+type CachedNativeQuote = {
+  priceUsd: number;
+  change24h: number | null;
+  fetchedAt: number;
+};
+
+// Native token USD price via DexScreener (TTL-bounded cache per chain in-memory),
+// kept together with the native token's own 24h change so a cache hit does not
 // drop a change that was already known in this page session.
-const nativePriceCache: Record<
-  number,
-  { priceUsd: number; change24h: number | null } | null
-> = {};
+const nativePriceCache: Record<number, CachedNativeQuote | undefined> = {};
 
 export type TokenQuoteUsd = {
   priceUsd: number | null;
@@ -377,12 +382,9 @@ export const getNativeQuoteUsd = async (
   fetchImpl: typeof fetch = fetch,
   client?: PublicClient
 ): Promise<TokenQuoteUsd> => {
-  const cachedNative = nativePriceCache[chain.id];
-  if (cachedNative != null) {
-    return {
-      priceUsd: cachedNative.priceUsd,
-      change24h: cachedNative.change24h
-    };
+  const cached = nativePriceCache[chain.id];
+  if (cached && Date.now() - cached.fetchedAt < NATIVE_PRICE_CACHE_TTL_MS) {
+    return { priceUsd: cached.priceUsd, change24h: cached.change24h };
   }
   const slug = DEXSCREENER_CHAIN[chain.id];
   let quote: TokenQuoteUsd = { priceUsd: null, change24h: null };
@@ -437,6 +439,7 @@ export const getNativeQuoteUsd = async (
     if (quote.priceUsd === null) {
       try {
         const queries = [nativeSym, wrappedSym].filter(Boolean) as string[];
+        const onChainByQuery = new Map<string, DexPair[]>();
         for (const qsym of queries) {
           const pairs = normalizeDexPairsForUsdQuotes(await fetchSearchPairs(qsym, fetchImpl));
           searched = true;
@@ -445,6 +448,7 @@ export const getNativeQuoteUsd = async (
           const onChain = pairs.filter(
             (p) => (p.chainId || "").toLowerCase() === slug
           );
+          onChainByQuery.set(qsym, onChain);
           if (onChain.length === 0) continue;
           const picked = pickDexPair(onChain, {
             symbol: qsym,
@@ -465,24 +469,12 @@ export const getNativeQuoteUsd = async (
         }
         if (quote.priceUsd === null && wrapped && wrapped !== NATIVE_TOKEN_ADDRESS) {
           for (const qsym of queries) {
-            try {
-              const pairs = normalizeDexPairsForUsdQuotes(
-                await fetchSearchPairs(qsym, fetchImpl)
-              );
-              searched = true;
-              seenPairs.push(
-                ...onChainOnly(pairs, slug)
-              );
-              const onChain = pairs.filter(
-                (p) => (p.chainId || "").toLowerCase() === slug
-              );
-              const side = bestQuoteSideUsd(onChain, wrapped);
-              if (side) {
-                quote = side;
-                break;
-              }
-            } catch {
-              // leave null
+            const onChain = onChainByQuery.get(qsym) || [];
+            if (onChain.length === 0) continue;
+            const side = bestQuoteSideUsd(onChain, wrapped);
+            if (side) {
+              quote = side;
+              break;
             }
           }
         }
@@ -526,7 +518,8 @@ export const getNativeQuoteUsd = async (
   if (quote.priceUsd != null) {
     nativePriceCache[chain.id] = {
       priceUsd: quote.priceUsd,
-      change24h: quote.change24h
+      change24h: quote.change24h,
+      fetchedAt: Date.now()
     };
   }
   return quote;

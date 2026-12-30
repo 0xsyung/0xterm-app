@@ -174,12 +174,15 @@ export const refreshPnlMarks = async (
             p.baseToken?.address?.toLowerCase() === addr ||
             p.quoteToken?.address?.toLowerCase() === addr
         );
-        const picked = pickDexPair(forToken.length ? forToken : pairs, {
-          symbol: addr,
-          allowDai: true,
-          preferChains: [slug],
-          majorGuard: true
-        });
+        const picked =
+          forToken.length > 0
+            ? pickDexPair(forToken, {
+                symbol: addr,
+                allowDai: true,
+                preferChains: [slug],
+                majorGuard: true
+              })
+            : null;
         if (picked) {
           quoted.set(`token:${slug}:${addr}`, {
             priceUsd: parsePriceUsd(picked),
@@ -261,23 +264,26 @@ export const attachPairIdentities = async (
             p.quoteToken?.address?.toLowerCase() === lower
         );
         const h = out[idx]!;
-        const picked = pickDexPair(forToken.length ? forToken : pairs, {
-          symbol: h.symbol,
-          allowDai: true,
-          preferChains: [slug],
-          majorGuard: true
-        });
+        const picked =
+          forToken.length > 0
+            ? pickDexPair(forToken, {
+                symbol: h.symbol,
+                allowDai: true,
+                preferChains: [slug],
+                majorGuard: true
+              })
+            : null;
         if (picked) {
+          const px = parsePriceUsd(picked);
+          const bal = parseFloat(h.balance);
           out[idx] = {
             ...h,
             pairAddress: picked.pairAddress,
             dsChain: picked.chainId || slug,
-            priceUsd: parsePriceUsd(picked) ?? h.priceUsd,
+            priceUsd: px ?? h.priceUsd,
             valueUsd:
-              parsePriceUsd(picked) != null
-                ? parsePriceUsd(picked)! * parseFloat(h.balance)
-                : h.valueUsd,
-            priceSource: parsePriceUsd(picked) != null ? "api" : h.priceSource
+              px != null && Number.isFinite(bal) ? px * bal : h.valueUsd,
+            priceSource: px != null ? "api" : h.priceSource
           };
         }
       }
@@ -315,15 +321,14 @@ export const readPortfolioSnapshot = (
   }
 };
 
-/** Format USD hero number: 2dp tabular. */
+/** Format USD hero number: 2dp tabular, preserving negative sign. */
 export const formatPnlUsd = (n: number | null): string => {
   if (n === null || !Number.isFinite(n)) return "—";
-  const sign = n > 0 ? "+" : "";
-  // NET USD has no forced +; callers decide. Keep absolute format here.
+  const sign = n > 0 ? "+" : n < 0 ? "-" : "";
   return `${sign}$${Math.abs(n).toLocaleString(undefined, {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
-  })}`.replace(/^\+-/, "-");
+  })}`;
 };
 
 export const formatPnlUsdSigned = (n: number | null): string => {

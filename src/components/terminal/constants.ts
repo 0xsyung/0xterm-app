@@ -531,7 +531,9 @@ export const INTERFACE_ID_ERC165 = '0x01ffc9a7'
 export const INTERFACE_ID_ERC20 = '0x36372b07' // XOR of the 6 ERC-20 core function selectors
 export const INTERFACE_ID_ERC721 = '0x80ac58cd' // XOR of the 9 ERC-721 function selectors
 
-export const COMMON_TOKENS: Record<number, Record<string, { address: Address; decimals: number; symbol: string; name: string }>> = {
+export type CommonTokenInfo = { address: Address; decimals: number; symbol: string; name: string };
+
+export const COMMON_TOKENS: Record<number, Record<string, CommonTokenInfo>> = {
   // Ethereum Mainnet
   1: {
     ETH: { address: NATIVE_TOKEN_ADDRESS, decimals: 18, symbol: 'ETH', name: 'Ethereum' },
@@ -652,6 +654,29 @@ export const COMMON_TOKENS: Record<number, Record<string, { address: Address; de
     HYPE: { address: NATIVE_TOKEN_ADDRESS, decimals: 18, symbol: 'HYPE', name: 'Hyperliquid Testnet HYPE' },
     USDC: { address: '0x2B3370eE501B4a559b57D449569354196457D8Ab', decimals: 6, symbol: 'USDC', name: 'USD Coin' }
   }
+}
+
+/**
+ * Case-insensitive lookup into COMMON_TOKENS so mixed-case entries such as
+ * cbBTC, cbETH, cbDOGE, and pUSD resolve regardless of input casing.
+ */
+export function findCommonToken(
+  chainId: number,
+  symbol: string
+): CommonTokenInfo | undefined {
+  const table = COMMON_TOKENS[chainId];
+  if (!table) return undefined;
+  const trimmed = symbol.trim();
+  if (!trimmed) return undefined;
+  if (table[trimmed]) return table[trimmed];
+  const upper = trimmed.toUpperCase();
+  if (table[upper]) return table[upper];
+  for (const [key, info] of Object.entries(table)) {
+    if (key.toUpperCase() === upper || info.symbol.toUpperCase() === upper) {
+      return info;
+    }
+  }
+  return undefined;
 }
 
 // Chat channels (#58) — encrypted 1:1 messaging (testnets only).

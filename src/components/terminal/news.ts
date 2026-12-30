@@ -108,20 +108,21 @@ const ENTITY_MAP: Record<string, string> = {
   nbsp: " "
 };
 
+const safeFromCodePoint = (code: number): string =>
+  Number.isInteger(code) && code >= 0 && code <= 0x10ffff
+    ? String.fromCodePoint(code)
+    : "";
+
 /** Strip tags, decode entities, collapse whitespace, cap 180. */
 export const sanitizeHeadline = (raw: string): string => {
   let s = String(raw ?? "");
   // strip tags
   s = s.replace(/<[^>]*>/g, "");
   // numeric entities
-  s = s.replace(/&#(\d+);/g, (_, n) => {
-    const code = parseInt(n, 10);
-    return Number.isFinite(code) ? String.fromCodePoint(code) : "";
-  });
-  s = s.replace(/&#x([0-9a-fA-F]+);/g, (_, h) => {
-    const code = parseInt(h, 16);
-    return Number.isFinite(code) ? String.fromCodePoint(code) : "";
-  });
+  s = s.replace(/&#(\d+);/g, (_, n) => safeFromCodePoint(parseInt(n, 10)));
+  s = s.replace(/&#x([0-9a-fA-F]+);/g, (_, h) =>
+    safeFromCodePoint(parseInt(h, 16))
+  );
   // named entities (common)
   s = s.replace(/&([a-zA-Z]+);/g, (m, name) => ENTITY_MAP[name.toLowerCase()] ?? m);
   // collapse whitespace
@@ -132,14 +133,10 @@ export const sanitizeHeadline = (raw: string): string => {
 
 const decodeNewsEntities = (raw: string): string => {
   let s = String(raw ?? "");
-  s = s.replace(/&#(\d+);/g, (_, n) => {
-    const code = parseInt(n, 10);
-    return Number.isFinite(code) ? String.fromCodePoint(code) : "";
-  });
-  s = s.replace(/&#x([0-9a-fA-F]+);/g, (_, h) => {
-    const code = parseInt(h, 16);
-    return Number.isFinite(code) ? String.fromCodePoint(code) : "";
-  });
+  s = s.replace(/&#(\d+);/g, (_, n) => safeFromCodePoint(parseInt(n, 10)));
+  s = s.replace(/&#x([0-9a-fA-F]+);/g, (_, h) =>
+    safeFromCodePoint(parseInt(h, 16))
+  );
   s = s.replace(/&([a-zA-Z]+);/g, (m, name) => ENTITY_MAP[name.toLowerCase()] ?? m);
   return s;
 };

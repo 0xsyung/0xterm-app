@@ -67,11 +67,15 @@ vi.mock("qrcode", () => ({
 
 vi.mock("wagmi", () => ({
   useAccount: () => ({
-    address: account.address
+    address: account.address,
+    chainId: 1
   }),
   usePublicClient: () => client,
   useSendTransaction: () => ({
     sendTransactionAsync: vi.fn(async () => "0xhash")
+  }),
+  useSwitchChain: () => ({
+    switchChainAsync: vi.fn(async () => undefined)
   })
 }));
 
@@ -502,7 +506,7 @@ describe("MoveScreen 21 Dec morning QA", () => {
     );
     await waitFor(() =>
       expect(screen.getByTestId("v2-move-insufficient").textContent).toMatch(
-        /Insufficient balance/
+        /Insufficient balance for gas.*ETH/
       )
     );
     fireEvent.click(screen.getByTestId("v2-move-review"));

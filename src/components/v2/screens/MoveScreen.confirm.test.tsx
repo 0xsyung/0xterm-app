@@ -65,13 +65,20 @@ vi.mock("@/components/terminal/pricing", () => ({
   getNativePriceUsd: vi.fn(async () => price.value)
 }));
 
+const switchChainMock = vi.fn(async () => undefined);
+let mockWalletChainId: number | undefined = 1;
+
 vi.mock("wagmi", () => ({
   useAccount: () => ({
-    address: "0x18aE8E344728339b70258d13B73D28B95061cEcA" as Hex
+    address: "0x18aE8E344728339b70258d13B73D28B95061cEcA" as Hex,
+    chainId: mockWalletChainId
   }),
   usePublicClient: () => client,
   useSendTransaction: () => ({
     sendTransactionAsync: (a: Sent) => state.send(a)
+  }),
+  useSwitchChain: () => ({
+    switchChainAsync: switchChainMock
   })
 }));
 
@@ -515,5 +522,80 @@ describe("MoveScreen Confirm", () => {
         /Fee ≈ 0\.00025 ETH \(≈ \$0\.75\)/
       );
     });
+  });
+
+  it("reverted Send receipt shows Transaction reverted and does not claim Confirmed", async () => {
+    state.receiptStatus = "reverted";
+    renderMove("send");
+    change("v2-move-amount", "0.5");
+    change("v2-move-recipient", "0x2222222222222222222222222222222222222222");
+    fireEvent.click(screen.getByTestId("v2-move-review"));
+    fireEvent.click(screen.getByTestId("v2-move-confirm-cta"));
+    await waitFor(() => {
+      expect(screen.getByTestId("v2-move-tx-error").textContent).toBe(
+        "Transaction reverted."
+      );
+    });
+    expect(screen.queryByTestId("v2-move-tx-success")).toBeNull();
+  });
+
+  it("calls switchChainAsync when wallet chain differs from selected chain", async () => {
+    switchChainMock.mockClear();
+    mockWalletChainId = 1;
+    renderMove("send");
+    change("v2-move-chain", "42161");
+    change("v2-move-amount", "0.1");
+    change("v2-move-recipient", "0x2222222222222222222222222222222222222222");
+    fireEvent.click(screen.getByTestId("v2-move-review"));
+    fireEvent.click(screen.getByTestId("v2-move-confirm-cta"));
+    await waitFor(() => {
+      expect(screen.getByTestId("v2-move-tx-success")).not.toBeNull();
+    });
+    expect(switchChainMock).toHaveBeenCalledWith({ chainId: 42161 });
+    mockWalletChainId = 1;
+  });
+
+  it("closes Confirm card when form inputs are edited after Review", async () => {
+    renderMove("send");
+    change("v2-move-amount", "0.5");
+    change("v2-move-recipient", "0x2222222222222222222222222222222222222222");
+    fireEvent.click(screen.getByTestId("v2-move-review"));
+    expect(screen.getByTestId("v2-move-confirm")).not.toBeNull();
+    change("v2-move-amount", "1.0");
+    expect(screen.queryByTestId("v2-move-confirm")).toBeNull();
+  });
+
+  it("rejects out-of-range slippage and disables Confirm Swap", async () => {
+    renderMove("swap");
+    change("v2-move-amount", "1");
+    change("v2-move-slippage", "100");
+    expect(screen.getByTestId("v2-move-slippage-error").textContent).toMatch(
+      /0% and 50%/
+    );
+    fireEvent.click(screen.getByTestId("v2-move-review"));
+    expect(
+      (screen.getByTestId("v2-move-confirm-cta") as HTMLButtonElement).disabled
+    ).toBe(true);
+  });
+
+  it("switching to Polygon updates default native asset to POL and refuses ETH as native", async () => {
+    mockWalletChainId = 137;
+    renderMove("send");
+    change("v2-move-chain", "137");
+    expect((screen.getByTestId("v2-move-asset") as HTMLInputElement).value).toBe(
+      "POL"
+    );
+    change("v2-move-asset", "ETH");
+    change("v2-move-amount", "1");
+    change("v2-move-recipient", "0x2222222222222222222222222222222222222222");
+    fireEvent.click(screen.getByTestId("v2-move-review"));
+    fireEvent.click(screen.getByTestId("v2-move-confirm-cta"));
+    await waitFor(() => {
+      expect(screen.getByTestId("v2-move-tx-error").textContent).toBe(
+        "Token not recognized for send."
+      );
+    });
+    expect(sent()).toHaveLength(0);
+    mockWalletChainId = 1;
   });
 });

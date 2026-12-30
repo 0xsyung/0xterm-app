@@ -16,7 +16,12 @@ import {
   type Address,
   type Hex
 } from "viem";
-import { useAccount, usePublicClient, useSendTransaction } from "wagmi";
+import {
+  useAccount,
+  usePublicClient,
+  useSendTransaction,
+  useSwitchChain
+} from "wagmi";
 import type { ThemeConfig } from "@/components/terminal/types";
 import { BTN_TOUCH, btnClass } from "@/components/terminal/ui/buttonClasses";
 import {
@@ -26,14 +31,16 @@ import {
 import { V2_MOVE_ACTIONS, type V2MoveAction } from "../nav";
 import { V2_MAINNET_CHAINS, v2ChainById, v2ChainShortName } from "../networks";
 import { useV2 } from "../V2Context";
+import { findCommonToken } from "@/components/terminal/constants";
 import {
-  COMMON_TOKENS
-} from "@/components/terminal/constants";
-import {
+  MAX_SLIPPAGE_PCT,
   ensureRouterAllowance,
   estimateErc20TransferFee,
   formatMoveTxError,
+  isNativeSymbolForChain,
   loadNativePriceUsd,
+  parseSlippagePct,
+  resolveKnownToken,
   swapFeeFromGasPrice,
   estimateSendFee,
   quoteSwapRoute,
@@ -43,22 +50,14 @@ import {
   type SwapQuote
 } from "../moveEstimate";
 
+const ERC20_BALANCE_ABI = parseAbi([
+  "function balanceOf(address owner) view returns (uint256)"
+]);
+
 function looksChecksumWarning(raw: string): boolean {
   if (!isAddress(raw, { strict: false })) return true;
   if (/[A-F]/.test(raw) && !isAddress(raw, { strict: true })) return true;
   return false;
-}
-
-function isNativeSymbol(symbol: string, chainId: number): boolean {
-  const chain = v2ChainById(chainId);
-  const sym = symbol.trim().toUpperCase();
-  if (!chain || !sym) return false;
-  return (
-    sym === chain.nativeCurrency.symbol.toUpperCase() ||
-    sym === "ETH" ||
-    (chainId === 137 && sym === "POL") ||
-    (chainId === 999 && sym === "HYPE")
-  );
 }
 
 export default function MoveScreen({
@@ -72,10 +71,14 @@ export default function MoveScreen({
 }) {
   const { moveAction, setMoveAction, prefill, lastChainId, setLastChainId } =
     useV2();
-  const { address: walletAddress } = useAccount();
+  const { address: walletAddress, chainId: walletChainId } = useAccount();
   const { sendTransactionAsync } = useSendTransaction();
-  const [asset, setAsset] = useState(prefill.symbol || "ETH");
-  const [chainId, setChainId] = useState(prefill.chainId || lastChainId || 1);
+  const { switchChainAsync } = useSwitchChain();
+  const initialChainId = prefill.chainId || lastChainId || 1;
+  const [chainId, setChainId] = useState(initialChainId);
+  const [asset, setAsset] = useState(
+    prefill.symbol || v2ChainById(initialChainId)?.nativeCurrency.symbol || "ETH"
+  );
   const client = usePublicClient({ chainId });
   const [amount, setAmount] = useState(prefill.amount || "");
   const [recipient, setRecipient] = useState("");
@@ -89,6 +92,7 @@ export default function MoveScreen({
   const [txSuccess, setTxSuccess] = useState<{
     hash: string;
     url: string | null;
+    confirmed: boolean;
   } | null>(null);
   const [feeLoading, setFeeLoading] = useState(false);
   // QR stored with the address it was generated for, so a QR is only shown
@@ -100,6 +104,12 @@ export default function MoveScreen({
   const amountOwnerRef = useRef<"send" | "swap" | null>(null);
 
   const action: V2MoveAction | null = moveAction;
+
+  const invalidateConfirm = useCallback(() => {
+    setConfirmOpen(false);
+    setTxError(null);
+    setTxSuccess(null);
+  }, []);
 
   // Opening Send/Swap from the hub after the other action starts with an empty Amount.
   useEffect(() => {
@@ -144,6 +154,8 @@ export default function MoveScreen({
     !!recipient.trim() && isAddress(recipient.trim(), { strict: false });
   const chain = v2ChainById(chainId);
   const nativeSymbol = chain?.nativeCurrency.symbol || "ETH";
+  const slippageVal = useMemo(() => parseSlippagePct(slippage), [slippage]);
+  const slippageInvalid = action === "swap" && slippageVal === null;
 
   useEffect(() => {
     setFee(null);
@@ -169,7 +181,7 @@ export default function MoveScreen({
           const to = getAddress(recipient.trim()) as Address;
           const nativePriceUsd = await loadNativePriceUsd(chain);
           if (cancelled) return;
-          if (isNativeSymbol(asset, chainId)) {
+          if (isNativeSymbolForChain(asset, chain)) {
             const valueWei = parseUnits(
               amount,
               chain.nativeCurrency.decimals ?? 18
@@ -187,7 +199,7 @@ export default function MoveScreen({
               setFeeLoading(false);
             }
           } else {
-            const tok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
+            const tok = findCommonToken(chainId, asset);
             if (!tok) {
               if (!cancelled) {
                 setFee({
@@ -215,13 +227,20 @@ export default function MoveScreen({
           }
           return;
         }
+        if (slippageVal === null) {
+          if (!cancelled) {
+            setQuote({ status: "unavailable", label: "Quote unavailable." });
+            setFeeLoading(false);
+          }
+          return;
+        }
         const q = await quoteSwapRoute({
           client,
           chain,
           tokenInSymbol: asset,
           tokenOutSymbol: tokenOut,
           amountIn: amount,
-          slippagePct: Number(slippage) || 0.5
+          slippagePct: slippageVal
         });
         if (cancelled) return;
         setQuote(q);
@@ -261,17 +280,17 @@ export default function MoveScreen({
     nativeSymbol,
     recipient,
     recipientOk,
-    slippage,
+    slippageVal,
     tokenOut,
     walletAddress
   ]);
 
-  // Read real Send balance when amount is ready.
+  // Read real Send/Swap balance for the selected asset & chain (independent of typed amount).
   useEffect(() => {
     setBalanceWei(null);
     setNativeBalanceWei(null);
     setBalanceKnown(false);
-    if (action !== "send" || !amountReady || !client || !walletAddress || !chain) {
+    if ((action !== "send" && action !== "swap") || !client || !walletAddress || !chain) {
       return;
     }
     let cancelled = false;
@@ -280,21 +299,19 @@ export default function MoveScreen({
         const nativeBal = await client.getBalance({ address: walletAddress });
         if (cancelled) return;
         setNativeBalanceWei(nativeBal);
-        if (isNativeSymbol(asset, chainId)) {
+        if (isNativeSymbolForChain(asset, chain)) {
           setBalanceWei(nativeBal);
           setBalanceKnown(true);
           return;
         }
-        const tok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
+        const tok = findCommonToken(chainId, asset);
         if (!tok) {
           setBalanceKnown(false);
           return;
         }
         const raw = (await client.readContract({
           address: tok.address as Address,
-          abi: parseAbi([
-            "function balanceOf(address owner) view returns (uint256)"
-          ]),
+          abi: ERC20_BALANCE_ABI,
           functionName: "balanceOf",
           args: [walletAddress]
         })) as bigint;
@@ -312,14 +329,20 @@ export default function MoveScreen({
     return () => {
       cancelled = true;
     };
-  }, [action, amount, amountReady, asset, chain, chainId, client, walletAddress]);
+  }, [action, asset, chain, chainId, client, walletAddress]);
 
   const insufficient = useMemo(() => {
-    if (action !== "send" || !amountReady || !balanceKnown || balanceWei == null || !chain) {
-      return null as null | { availableLabel: string };
+    if (
+      (action !== "send" && action !== "swap") ||
+      !amountReady ||
+      !balanceKnown ||
+      balanceWei == null ||
+      !chain
+    ) {
+      return null as null | { availableLabel: string; isGas: boolean };
     }
     try {
-      if (isNativeSymbol(asset, chainId)) {
+      if (isNativeSymbolForChain(asset, chain)) {
         const valueWei = parseUnits(amount, chain.nativeCurrency.decimals ?? 18);
         let need = valueWei;
         if (fee && fee.status === "ok") {
@@ -335,18 +358,20 @@ export default function MoveScreen({
             availableLabel:
               formatUnits(balanceWei, chain.nativeCurrency.decimals ?? 18) +
               " " +
-              nativeSymbol
+              nativeSymbol,
+            isGas: false
           };
         }
         return null;
       }
-      const tok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
+      const tok = findCommonToken(chainId, asset);
       if (!tok) return null;
       const amountWei = parseUnits(amount, tok.decimals);
       if (balanceWei < amountWei) {
         return {
           availableLabel:
-            formatUnits(balanceWei, tok.decimals) + " " + tok.symbol
+            formatUnits(balanceWei, tok.decimals) + " " + tok.symbol,
+          isGas: false
         };
       }
       // ERC-20: also block when native gas known insufficient
@@ -362,7 +387,10 @@ export default function MoveScreen({
         if (nativeBalanceWei < feeWei) {
           return {
             availableLabel:
-              formatUnits(balanceWei, tok.decimals) + " " + tok.symbol
+              formatUnits(nativeBalanceWei, chain.nativeCurrency.decimals ?? 18) +
+              " " +
+              nativeSymbol,
+            isGas: true
           };
         }
       }
@@ -385,7 +413,11 @@ export default function MoveScreen({
   ]);
 
   const insufficientLabel = insufficient
-    ? "Insufficient balance. Available: " + insufficient.availableLabel + "."
+    ? (insufficient.isGas
+        ? "Insufficient balance for gas. Available: "
+        : "Insufficient balance. Available: ") +
+      insufficient.availableLabel +
+      "."
     : null;
 
   const feeEstimateLabel = useMemo(() => {
@@ -416,7 +448,12 @@ export default function MoveScreen({
     pending ||
     (action === "send" &&
       (!amountReady || !recipientOk || !!insufficient)) ||
-    (action === "swap" && (!amountReady || !quote || quote.status !== "ok"));
+    (action === "swap" &&
+      (!amountReady ||
+        slippageInvalid ||
+        !!insufficient ||
+        !quote ||
+        quote.status !== "ok"));
 
   const onConfirm = useCallback(async () => {
     if (confirmDisabled || !walletAddress || !chain || !action) return;
@@ -424,10 +461,13 @@ export default function MoveScreen({
     setTxError(null);
     setTxSuccess(null);
     try {
+      if (walletChainId != null && walletChainId !== chainId && switchChainAsync) {
+        await switchChainAsync({ chainId });
+      }
       if (action === "send") {
         const to = getAddress(recipient.trim()) as Address;
         let hash: Hex;
-        if (isNativeSymbol(asset, chainId)) {
+        if (isNativeSymbolForChain(asset, chain)) {
           const valueWei = parseUnits(
             amount,
             chain.nativeCurrency.decimals ?? 18
@@ -440,7 +480,7 @@ export default function MoveScreen({
             chainId
           });
         } else {
-          const tok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
+          const tok = findCommonToken(chainId, asset);
           if (!tok) throw new Error("Token not recognized for send.");
           const amountWei = parseUnits(amount, tok.decimals);
           hash = await submitSend({
@@ -452,11 +492,19 @@ export default function MoveScreen({
             erc20: { token: tok.address as Address, amountWei }
           });
         }
-        setTxSuccess({ hash, url: txExplorerUrl(chainId, hash) });
+        let confirmed = false;
+        if (client?.waitForTransactionReceipt) {
+          const receipt = await client.waitForTransactionReceipt({ hash });
+          if (receipt.status === "reverted") {
+            throw new Error("Transaction reverted.");
+          }
+          confirmed = true;
+        }
+        setTxSuccess({ hash, url: txExplorerUrl(chainId, hash), confirmed });
         return;
       }
       if (action === "swap") {
-        if (!quote || quote.status !== "ok") {
+        if (!quote || quote.status !== "ok" || slippageVal === null) {
           throw new Error("Quote unavailable.");
         }
         // Submit a wallet call so Confirm is a real handler. Prefer V2 router
@@ -468,35 +516,28 @@ export default function MoveScreen({
         const dexList = DEX_REGISTRY[chainId] || [];
         const v2 = dexList.find((d) => d.type === "V2");
         if (!v2) throw new Error("Quote unavailable.");
-        const fromNative = isNativeSymbol(asset, chainId);
-        const toTok = COMMON_TOKENS[chainId]?.[tokenOut.trim().toUpperCase()];
-        const fromTok = COMMON_TOKENS[chainId]?.[asset.trim().toUpperCase()];
+        const fromTok = resolveKnownToken(asset, chain);
+        const toTok = resolveKnownToken(tokenOut, chain);
         const wrapped = WRAPPED_NATIVE[chainId] as Address | undefined;
-        if (!toTok || !wrapped) throw new Error("Quote unavailable.");
+        if (!fromTok || !toTok || !wrapped) {
+          throw new Error("Quote unavailable.");
+        }
+        const addrIn = fromTok.isNative ? wrapped : fromTok.address;
+        const addrOut = toTok.isNative ? wrapped : toTok.address;
+        if (addrIn.toLowerCase() === addrOut.toLowerCase()) {
+          throw new Error("Quote unavailable.");
+        }
         const deadline = BigInt(Math.floor(Date.now() / 1000) + 1200);
-        const amountInWei = parseUnits(
-          amount,
-          fromNative
-            ? chain.nativeCurrency.decimals ?? 18
-            : fromTok?.decimals ?? 18
-        );
-        const path: Address[] = fromNative
-          ? [wrapped, toTok.address as Address]
-          : [
-              (fromTok?.address as Address) || wrapped,
-              isNativeSymbol(tokenOut, chainId)
-                ? wrapped
-                : (toTok.address as Address)
-            ];
-        if (!fromNative) {
-          if (!fromTok) throw new Error("Quote unavailable.");
+        const amountInWei = parseUnits(amount, fromTok.decimals);
+        const path: Address[] = [addrIn, addrOut];
+        if (!fromTok.isNative) {
           if (!client) throw new Error("Network client unavailable.");
           // ERC-20 input: approve the V2 router through the wallet when the
           // allowance is short, and wait for the approval before swapping.
           await ensureRouterAllowance({
             client,
             sendTransactionAsync: (args) => sendTransactionAsync(args),
-            token: fromTok.address as Address,
+            token: fromTok.address,
             owner: walletAddress,
             spender: v2.router as Address,
             amountWei: amountInWei,
@@ -505,15 +546,15 @@ export default function MoveScreen({
         }
         let data: Hex;
         let value: bigint | undefined;
-        let to: Address = v2.router as Address;
-        if (fromNative) {
+        const to: Address = v2.router as Address;
+        if (fromTok.isNative) {
           data = encodeFunctionData({
             abi: uniV2RouterAbi,
             functionName: "swapExactETHForTokens",
             args: [quote.minOutWei, path, walletAddress, deadline]
           });
           value = amountInWei;
-        } else if (isNativeSymbol(tokenOut, chainId)) {
+        } else if (toTok.isNative) {
           data = encodeFunctionData({
             abi: uniV2RouterAbi,
             functionName: "swapExactTokensForETH",
@@ -532,7 +573,15 @@ export default function MoveScreen({
           value,
           chainId
         });
-        setTxSuccess({ hash, url: txExplorerUrl(chainId, hash) });
+        let confirmed = false;
+        if (client?.waitForTransactionReceipt) {
+          const receipt = await client.waitForTransactionReceipt({ hash });
+          if (receipt.status === "reverted") {
+            throw new Error("Transaction reverted.");
+          }
+          confirmed = true;
+        }
+        setTxSuccess({ hash, url: txExplorerUrl(chainId, hash), confirmed });
       }
     } catch (e) {
       // Short readable text only; never the raw provider dump.
@@ -551,8 +600,11 @@ export default function MoveScreen({
     quote,
     recipient,
     sendTransactionAsync,
+    slippageVal,
+    switchChainAsync,
     tokenOut,
-    walletAddress
+    walletAddress,
+    walletChainId
   ]);
 
   if (!isConnected) {
@@ -606,8 +658,14 @@ export default function MoveScreen({
         value={chainId}
         onChange={(e) => {
           const id = Number(e.target.value);
+          const prevChain = v2ChainById(chainId);
+          const nextChain = v2ChainById(id);
+          if (prevChain && nextChain && isNativeSymbolForChain(asset, prevChain)) {
+            setAsset(nextChain.nativeCurrency.symbol);
+          }
           setChainId(id);
           setLastChainId(id);
+          invalidateConfirm();
         }}
       >
         {V2_MAINNET_CHAINS.map((c) => (
@@ -676,9 +734,7 @@ export default function MoveScreen({
         type="button"
         className={btnClass({ theme, variant: "ghost", size: "md" })}
         onClick={() => {
-          setConfirmOpen(false);
-          setTxError(null);
-          setTxSuccess(null);
+          invalidateConfirm();
           setMoveAction(null);
         }}
       >
@@ -694,7 +750,10 @@ export default function MoveScreen({
           data-testid="v2-move-asset"
           className={fieldClass({ theme })}
           value={asset}
-          onChange={(e) => setAsset(e.target.value)}
+          onChange={(e) => {
+            setAsset(e.target.value);
+            invalidateConfirm();
+          }}
         />
       </label>
       {action === "swap" && (
@@ -704,7 +763,10 @@ export default function MoveScreen({
             data-testid="v2-move-token-out"
             className={fieldClass({ theme })}
             value={tokenOut}
-            onChange={(e) => setTokenOut(e.target.value)}
+            onChange={(e) => {
+              setTokenOut(e.target.value);
+              invalidateConfirm();
+            }}
           />
         </label>
       )}
@@ -715,7 +777,10 @@ export default function MoveScreen({
           inputMode="decimal"
           className={fieldClass({ theme })}
           value={amount}
-          onChange={(e) => setAmount(e.target.value)}
+          onChange={(e) => {
+            setAmount(e.target.value);
+            invalidateConfirm();
+          }}
         />
       </label>
       {action === "send" && (
@@ -725,8 +790,11 @@ export default function MoveScreen({
             data-testid="v2-move-recipient"
             className={fieldClass({ theme, width: "address" })}
             value={recipient}
-            onChange={(e) => setRecipient(e.target.value)}
-            placeholder="0x… or ENS"
+            onChange={(e) => {
+              setRecipient(e.target.value);
+              invalidateConfirm();
+            }}
+            placeholder="0x…"
           />
           {checksumWarn && (
             <span className={theme.warn} data-testid="v2-checksum-warn">
@@ -742,8 +810,16 @@ export default function MoveScreen({
             data-testid="v2-move-slippage"
             className={fieldClass({ theme })}
             value={slippage}
-            onChange={(e) => setSlippage(e.target.value)}
+            onChange={(e) => {
+              setSlippage(e.target.value);
+              invalidateConfirm();
+            }}
           />
+          {slippageInvalid && (
+            <span className={theme.warn} data-testid="v2-move-slippage-error">
+              Slippage must be between 0% and {MAX_SLIPPAGE_PCT}%.
+            </span>
+          )}
         </label>
       )}
       {feeEstimateLabel && (
@@ -802,14 +878,14 @@ export default function MoveScreen({
               </div>
               <div className={"text-[11px] " + theme.muted}>
                 {feeEstimateLabel ? feeEstimateLabel + " · " : ""}Slippage{" "}
-                {slippage}%
+                {slippageVal ?? slippage}%
               </div>
             </>
           )}
           {action === "send" && feeEstimateLabel && (
             <div className={"text-[11px] " + theme.muted}>{feeEstimateLabel}</div>
           )}
-          {action === "send" && insufficientLabel && (
+          {(action === "send" || action === "swap") && insufficientLabel && (
             <div
               className={"text-[11px] " + theme.warn}
               data-testid="v2-move-confirm-insufficient"
@@ -827,7 +903,7 @@ export default function MoveScreen({
           ) : null}
           {txSuccess ? (
             <p className={theme.primary} data-testid="v2-move-tx-success">
-              Confirmed
+              {txSuccess.confirmed ? "Confirmed" : "Submitted"}
               {txSuccess.url ? (
                 <>
                   {" · "}
