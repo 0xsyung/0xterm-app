@@ -35,8 +35,13 @@ const tokenMetaAbi = parseAbi([
 const ONCHAIN_PRICE_MAX = 1_000_000;
 const ONCHAIN_PRICE_MIN = 1e-8;
 
-// Native token USD price via DexScreener (cache per chain in-memory).
-const nativePriceCache: Record<number, number | null> = {};
+// Native token USD price via DexScreener (cache per chain in-memory), kept
+// together with the native token's own 24h change so a cache hit does not
+// drop a change that was already known in this page session.
+const nativePriceCache: Record<
+  number,
+  { priceUsd: number; change24h: number | null } | null
+> = {};
 
 export type TokenQuoteUsd = {
   priceUsd: number | null;
@@ -130,7 +135,79 @@ function bestQuoteSideUsd(
     }
   }
   if (bestPx == null || best == null) return null;
-  return { priceUsd: bestPx, change24h: parseChange24h(best) };
+  // The pair's h24 is the base token's change, not the quote token's.
+  // Use the quote token's own change from a base-side pair, or leave it missing.
+  return {
+    priceUsd: bestPx,
+    change24h: ownChange24hFromBasePairs(pairs, tokenAddress)
+  };
+}
+
+const MAJOR_SYMBOLS = new Set(["ETH", "WETH", "BTC", "WBTC", "SOL"]);
+
+/**
+ * The token's own 24h change from pairs where it is the base token.
+ * A pair's priceChange.h24 describes its base token, so pairs where the token
+ * is only the quote token are never used here. Pairs quoted in a non-USD token
+ * (for example USDC/WETH) still report the base token's own change.
+ * Returns null when no such pair reports a change.
+ */
+function ownChange24hFromBasePairs(
+  pairs: DexPair[],
+  tokenAddress: string
+): number | null {
+  const token = tokenAddress.toLowerCase();
+  let best: number | null = null;
+  let bestLiq = -1;
+  for (const pair of pairs) {
+    if ((pair.baseToken?.address || "").toLowerCase() !== token) continue;
+    if ((pair.quoteToken?.address || "").toLowerCase() === token) continue;
+    const major = MAJOR_SYMBOLS.has((pair.baseToken?.symbol || "").toUpperCase());
+    const change = parseChange24h(pair);
+    if (change === null) continue;
+    // Same sanity guards as price selection: a base price must exist, and
+    // majors priced under $0.01 are junk pairs.
+    const usd = parsePriceUsd(pair);
+    if (usd === null || usd <= 0) continue;
+    if (major && usd < 0.01) continue;
+    const liq = pair.liquidity?.usd ?? 0;
+    if (best === null || liq > bestLiq) {
+      best = change;
+      bestLiq = liq;
+    }
+  }
+  return best;
+}
+
+const onChainOnly = (pairs: DexPair[], slug: string): DexPair[] =>
+  pairs.filter((p) => (p.chainId || "").toLowerCase() === slug);
+
+/**
+ * Search DexScreener for pairs on this chain and return the token's own
+ * 24h change from a base-side pair, or null. Never throws.
+ */
+async function searchOwnChange24h(
+  slug: string,
+  queries: string[],
+  tokenAddress: string,
+  fetchImpl: typeof fetch
+): Promise<number | null> {
+  for (const q of queries) {
+    if (!q) continue;
+    try {
+      const pairs = normalizeDexPairsForUsdQuotes(
+        await fetchSearchPairs(q, fetchImpl)
+      );
+      const own = ownChange24hFromBasePairs(
+        onChainOnly(pairs, slug),
+        tokenAddress
+      );
+      if (own != null) return own;
+    } catch {
+      // no reliable own change from this query
+    }
+  }
+  return null;
 }
 
 /** Resolve ERC-20 decimals: COMMON_TOKENS first, then on-chain `decimals()`. */
@@ -300,14 +377,18 @@ export const getNativeQuoteUsd = async (
   fetchImpl: typeof fetch = fetch,
   client?: PublicClient
 ): Promise<TokenQuoteUsd> => {
-  if (
-    chain.id in nativePriceCache &&
-    nativePriceCache[chain.id] != null
-  ) {
-    return { priceUsd: nativePriceCache[chain.id], change24h: null };
+  const cachedNative = nativePriceCache[chain.id];
+  if (cachedNative != null) {
+    return {
+      priceUsd: cachedNative.priceUsd,
+      change24h: cachedNative.change24h
+    };
   }
   const slug = DEXSCREENER_CHAIN[chain.id];
   let quote: TokenQuoteUsd = { priceUsd: null, change24h: null };
+  // Pairs already fetched on this chain, reused to find the native token's own change.
+  const seenPairs: DexPair[] = [];
+  let searched = false;
   if (slug) {
     const wrapped = WRAPPED_NATIVE[chain.id];
     const nativeSym = chain.nativeCurrency.symbol;
@@ -327,6 +408,7 @@ export const getNativeQuoteUsd = async (
     if (wrapped && wrapped !== NATIVE_TOKEN_ADDRESS) {
       try {
         const pairs = normalizeDexPairsForUsdQuotes(await fetchTokensV1(slug, [wrapped], fetchImpl));
+        seenPairs.push(...onChainOnly(pairs, slug));
         for (const sym of [nativeSym, wrappedSym].filter(Boolean) as string[]) {
           const picked = pickDexPair(pairs, {
             symbol: sym,
@@ -357,6 +439,8 @@ export const getNativeQuoteUsd = async (
         const queries = [nativeSym, wrappedSym].filter(Boolean) as string[];
         for (const qsym of queries) {
           const pairs = normalizeDexPairsForUsdQuotes(await fetchSearchPairs(qsym, fetchImpl));
+          searched = true;
+          seenPairs.push(...onChainOnly(pairs, slug));
           // Stay on this chain only — never pick Solana/Ethereum stand-ins for POL.
           const onChain = pairs.filter(
             (p) => (p.chainId || "").toLowerCase() === slug
@@ -370,7 +454,12 @@ export const getNativeQuoteUsd = async (
           });
           const q = picked ? quoteFromPair(picked) : null;
           if (q) {
-            quote = q;
+            // A pair's h24 is its base token's change. Keep it only when the
+            // base is this chain's wrapped native.
+            const base = picked?.baseToken?.address?.toLowerCase();
+            const ownBase =
+              !!wrapped && !!base && base === wrapped.toLowerCase();
+            quote = ownBase ? q : { priceUsd: q.priceUsd, change24h: null };
             break;
           }
         }
@@ -379,6 +468,10 @@ export const getNativeQuoteUsd = async (
             try {
               const pairs = normalizeDexPairsForUsdQuotes(
                 await fetchSearchPairs(qsym, fetchImpl)
+              );
+              searched = true;
+              seenPairs.push(
+                ...onChainOnly(pairs, slug)
               );
               const onChain = pairs.filter(
                 (p) => (p.chainId || "").toLowerCase() === slug
@@ -405,9 +498,37 @@ export const getNativeQuoteUsd = async (
     if (derived != null) quote = { priceUsd: derived, change24h: null };
   }
 
+  // Price came from a quote-side pair or an on-chain pool, which carry no own
+  // change. Look for a pair on this chain where the wrapped native is the base.
+  const wrappedForOwn = WRAPPED_NATIVE[chain.id];
+  if (
+    quote.priceUsd != null &&
+    quote.change24h == null &&
+    slug &&
+    wrappedForOwn &&
+    wrappedForOwn !== NATIVE_TOKEN_ADDRESS
+  ) {
+    const nativeSym = chain.nativeCurrency.symbol;
+    let own = ownChange24hFromBasePairs(seenPairs, wrappedForOwn);
+    if (own == null && !searched) {
+      own = await searchOwnChange24h(
+        slug,
+        [nativeSym, nativeSym === "POL" ? "WPOL" : "W" + nativeSym],
+        wrappedForOwn,
+        fetchImpl
+      );
+    }
+    if (own != null) quote = { priceUsd: quote.priceUsd, change24h: own };
+  }
+
   // Only cache positive quotes — a null without a client must not block a
   // later on-chain stable derivation for the same chain.
-  if (quote.priceUsd != null) nativePriceCache[chain.id] = quote.priceUsd;
+  if (quote.priceUsd != null) {
+    nativePriceCache[chain.id] = {
+      priceUsd: quote.priceUsd,
+      change24h: quote.change24h
+    };
+  }
   return quote;
 };
 
@@ -446,11 +567,25 @@ export const getTokenQuoteUsd = async (
     // Fall through to on-chain / stable anchors when DexScreener misses.
   }
 
+  // Pairs already fetched on this chain, reused to find this token's own change.
+  const seenPairs: DexPair[] = [];
+  let searched = false;
+  const withOwnChange = async (q: TokenQuoteUsd): Promise<TokenQuoteUsd> => {
+    if (q.priceUsd == null || q.change24h != null || !slug) return q;
+    let own = ownChange24hFromBasePairs(seenPairs, address);
+    if (own == null && !searched) {
+      searched = true;
+      own = await searchOwnChange24h(slug, [symbol], address, fetchImpl);
+    }
+    return own != null ? { priceUsd: q.priceUsd, change24h: own } : q;
+  };
+
   // 1) DexScreener tokens/v1 by address + pickDexPair
   //    Require baseToken.address match so a WETH/USDC pair cannot price USDC as WETH.
   if (slug) {
     try {
       const pairs = normalizeDexPairsForUsdQuotes(await fetchTokensV1(slug, [address], fetchImpl));
+      seenPairs.push(...onChainOnly(pairs, slug));
       const picked = pickDexPair(pairs, {
         symbol,
         allowDai: true,
@@ -461,11 +596,11 @@ export const getTokenQuoteUsd = async (
         const base = picked.baseToken?.address?.toLowerCase();
         if (base === address.toLowerCase()) {
           const q = quoteFromPair(picked);
-          if (q) return q;
+          if (q) return await withOwnChange(q);
         }
       }
       const side = bestQuoteSideUsd(pairs, address);
-      if (side) return side;
+      if (side) return await withOwnChange(side);
     } catch {
       // fall through
     }
@@ -473,6 +608,8 @@ export const getTokenQuoteUsd = async (
     // 2) Search + pickDexPair (still no pairs[0])
     try {
       const pairs = normalizeDexPairsForUsdQuotes(await fetchSearchPairs(symbol, fetchImpl));
+      searched = true;
+      seenPairs.push(...onChainOnly(pairs, slug));
       const onChain = pairs.filter((p) => {
         if ((p.chainId || "").toLowerCase() !== slug) return false;
         const base = p.baseToken?.address?.toLowerCase();
@@ -497,12 +634,14 @@ export const getTokenQuoteUsd = async (
           const base = picked.baseToken?.address?.toLowerCase();
           if (!base || base === address.toLowerCase()) {
             const q = quoteFromPair(picked);
-            if (q) return q;
+            // Without a base address the pair's h24 cannot be tied to this token.
+            if (q && !base) return await withOwnChange({ priceUsd: q.priceUsd, change24h: null });
+            if (q) return await withOwnChange(q);
           }
         }
       }
       const side = bestQuoteSideUsd(onChain, address);
-      if (side) return side;
+      if (side) return await withOwnChange(side);
     } catch {
       // fall through to on-chain
     }
@@ -543,7 +682,11 @@ export const getTokenQuoteUsd = async (
       anchor.usd,
       dexes
     );
-    if (px != null) return { priceUsd: px, change24h: null };
+    if (px != null) {
+      // On-chain pools give a price but no 24h change. Use the token's own
+      // change when a base-side DexScreener pair on this chain reports it.
+      return await withOwnChange({ priceUsd: px, change24h: null });
+    }
   }
   return { priceUsd: null, change24h: null };
 };

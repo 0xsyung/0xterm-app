@@ -499,3 +499,408 @@ describe("quote-side DexScreener price", () => {
     expect(q.priceUsd).toBeLessThan(65);
   });
 });
+
+describe("30 Dec Holdings 24h: own change only", () => {
+  const ARB_USDC = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831" as const;
+  const ARB_WETH = "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1" as const;
+  const WHYPE = "0x5555555555555555555555555555555555555555" as const;
+  const PSTR = "0xb9cd945141F7D99Fd562a6222AcCDe5043350AD4";
+
+  // Saved DexScreener tokens/v1 response for Arbitrum USDC (30 Dec, about 10:44 HKT).
+  const arbUsdcWethPair = (overrides: Record<string, any> = {}) => ({
+    chainId: "arbitrum",
+    pairAddress: "0xusdcweth",
+    priceUsd: "1.00074",
+    priceNative: "0.0006488",
+    liquidity: { usd: 19143501.73 },
+    priceChange: { h24: -0.03 },
+    baseToken: { symbol: "USDC", address: ARB_USDC },
+    quoteToken: { symbol: "WETH", address: ARB_WETH },
+    ...overrides
+  });
+
+  // Saved tokens/v1 response for WHYPE on HyperEVM: WHYPE is the quote token.
+  const pstrWhypePair = (overrides: Record<string, any> = {}) => ({
+    chainId: "hyperevm",
+    pairAddress: "0xpstr",
+    priceUsd: "0.003743",
+    priceNative: "0.00005737",
+    liquidity: { usd: 471254.34 },
+    priceChange: { h24: 7.57 },
+    baseToken: { symbol: "PSTR", address: PSTR },
+    quoteToken: { symbol: "WHYPE", address: WHYPE },
+    ...overrides
+  });
+
+  const whypeUsdcPair = (overrides: Record<string, any> = {}) => ({
+    chainId: "hyperevm",
+    pairAddress: "0xwhypeusdc",
+    priceUsd: "64.8",
+    priceNative: "64.8",
+    liquidity: { usd: 900000 },
+    priceChange: { h24: -6.23 },
+    baseToken: { symbol: "WHYPE", address: WHYPE },
+    quoteToken: { symbol: "USDC", address: "0xb88339cb7199b77e23db6e890353e22632ba630f" },
+    ...overrides
+  });
+
+  /** On-chain V3 pool stub: token is token0, sqrtPrice ratio 1. */
+  const poolClient = (token: string) =>
+    mockClient({
+      readContract: async (args: any) => {
+        if (args.functionName === "getPool") return "0xpool";
+        if (args.functionName === "token0") return token;
+        if (args.functionName === "decimals") return 18;
+        if (args.functionName === "slot0") return [2n ** 96n, 0, 0, 0, 0, 0, 0, 0];
+        throw new Error("unexpected");
+      }
+    });
+
+  it("Arbitrum USDC priced on-chain uses its own change from the USDC/WETH pair where USDC is base", async () => {
+    const { getTokenQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/arbitrum/" + ARB_USDC)) {
+        return jsonRes([arbUsdcWethPair()]);
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const res = await getTokenQuoteUsd(
+      arbitrum,
+      "USDC",
+      ARB_USDC,
+      false,
+      poolClient(ARB_USDC),
+      fetchMock as unknown as typeof fetch
+    );
+    expect(res.priceUsd).not.toBeNull();
+    expect(res.change24h).toBe(-0.03);
+  });
+
+  it("does not borrow a change from a pair where the token is the quote token when priced on-chain", async () => {
+    const { getTokenQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/")) {
+        // USDC is the quote token here, so h24 belongs to WETH.
+        return jsonRes([
+          arbUsdcWethPair({
+            priceChange: { h24: -2.07 },
+            baseToken: { symbol: "WETH", address: ARB_WETH },
+            quoteToken: { symbol: "USDC", address: ARB_USDC }
+          })
+        ]);
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const res = await getTokenQuoteUsd(
+      arbitrum,
+      "USDC",
+      ARB_USDC,
+      false,
+      poolClient(ARB_USDC),
+      fetchMock as unknown as typeof fetch
+    );
+    expect(res.priceUsd).not.toBeNull();
+    expect(res.change24h).toBeNull();
+  });
+
+  it("a base-side pair without a usable price does not supply a change", async () => {
+    const { getTokenQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/")) {
+        return jsonRes([arbUsdcWethPair({ priceUsd: null })]);
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const res = await getTokenQuoteUsd(
+      arbitrum,
+      "USDC",
+      ARB_USDC,
+      false,
+      poolClient(ARB_USDC),
+      fetchMock as unknown as typeof fetch
+    );
+    expect(res.change24h).toBeNull();
+  });
+
+  it("HYPE priced from the quote side of PSTR/WHYPE does not get PSTR's +7.57 change", async () => {
+    const { getNativeQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/hyperevm/")) return jsonRes([pstrWhypePair()]);
+      return jsonRes({ pairs: [] });
+    });
+    const q = await getNativeQuoteUsd(hyperEvm, fetchMock as unknown as typeof fetch);
+    expect(q.priceUsd).toBeGreaterThan(65);
+    expect(q.priceUsd).toBeLessThan(65.5);
+    expect(q.change24h).toBeNull();
+  });
+
+  it("WHYPE ERC-20 priced from the quote side does not get the base token's change", async () => {
+    const { getTokenQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/")) return jsonRes([pstrWhypePair()]);
+      return jsonRes({ pairs: [] });
+    });
+    const q = await getTokenQuoteUsd(
+      hyperEvm,
+      "WHYPE",
+      WHYPE,
+      false,
+      mockClient(),
+      fetchMock as unknown as typeof fetch
+    );
+    expect(q.priceUsd).toBeGreaterThan(65);
+    expect(q.priceUsd).toBeLessThan(65.5);
+    expect(q.change24h).toBeNull();
+  });
+
+  it("HYPE gets its own change when a search pair on HyperEVM has WHYPE as base", async () => {
+    const { getNativeQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/tokens/v1/hyperevm/")) return jsonRes([pstrWhypePair()]);
+      if (u.includes("/search")) {
+        return jsonRes({
+          pairs: [
+            whypeUsdcPair({ chainId: "ethereum", priceChange: { h24: 99 } }),
+            whypeUsdcPair()
+          ]
+        });
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const q = await getNativeQuoteUsd(hyperEvm, fetchMock as unknown as typeof fetch);
+    expect(q.priceUsd).toBeGreaterThan(65);
+    expect(q.priceUsd).toBeLessThan(65.5);
+    expect(q.change24h).toBe(-6.23);
+  });
+
+  it("HYPE uses a base-side WHYPE pair from the same tokens/v1 response", async () => {
+    const { getNativeQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/hyperevm/")) {
+        return jsonRes([pstrWhypePair(), whypeUsdcPair({ quoteToken: { symbol: "USDT0", address: "0xu" } })]);
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const q = await getNativeQuoteUsd(hyperEvm, fetchMock as unknown as typeof fetch);
+    // The WHYPE/USDT0 pair is a base-side pair, so its own price and change are used.
+    expect(q.priceUsd).toBe(64.8);
+    expect(q.change24h).toBe(-6.23);
+  });
+
+  it("native search price keeps its change only when the base is the wrapped native", async () => {
+    const { getNativeQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/tokens/v1/")) return jsonRes([]);
+      if (u.includes("/search")) {
+        return jsonRes({
+          pairs: [
+            {
+              chainId: "hyperevm",
+              pairAddress: "0xother",
+              priceUsd: "3",
+              liquidity: { usd: 800000 },
+              priceChange: { h24: 12 },
+              baseToken: { symbol: "HYPE", address: "0x9999999999999999999999999999999999999999" },
+              quoteToken: { symbol: "USDC", address: "0xb88339cb7199b77e23db6e890353e22632ba630f" }
+            }
+          ]
+        });
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const q = await getNativeQuoteUsd(hyperEvm, fetchMock as unknown as typeof fetch);
+    expect(q.priceUsd).toBe(3);
+    expect(q.change24h).toBeNull();
+  });
+
+  it("second native quote in the same process keeps ETH and HYPE own changes", async () => {
+    const { getNativeQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/tokens/v1/ethereum/")) {
+        return jsonRes([
+          usdPair({
+            chainId: "ethereum",
+            priceUsd: "1541.15",
+            priceChange: { h24: -2.07 },
+            baseToken: { symbol: "WETH", address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" },
+            quoteToken: { symbol: "USDC", address: MAINNET_USDC }
+          })
+        ]);
+      }
+      if (u.includes("/tokens/v1/hyperevm/")) return jsonRes([pstrWhypePair()]);
+      return jsonRes({ pairs: [] });
+    });
+    const eth1 = await getNativeQuoteUsd(mainnet, fetchMock as unknown as typeof fetch);
+    expect(eth1).toEqual({ priceUsd: 1541.15, change24h: -2.07 });
+    const hype1 = await getNativeQuoteUsd(hyperEvm, fetchMock as unknown as typeof fetch);
+    expect(hype1.change24h).toBeNull();
+    const calls = fetchMock.mock.calls.length;
+    const eth2 = await getNativeQuoteUsd(mainnet, fetchMock as unknown as typeof fetch);
+    expect(eth2).toEqual({ priceUsd: 1541.15, change24h: -2.07 });
+    const hype2 = await getNativeQuoteUsd(hyperEvm, fetchMock as unknown as typeof fetch);
+    expect(hype2.priceUsd).toBe(hype1.priceUsd);
+    // The copied PSTR change was never an own change, so nothing is kept for HYPE.
+    expect(hype2.change24h).toBeNull();
+    expect(fetchMock.mock.calls.length).toBe(calls);
+  });
+
+  it("wrapped native on a cache hit keeps the native own change", async () => {
+    const { getNativeQuoteUsd, getTokenQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/arbitrum/")) {
+        return jsonRes([
+          usdPair({
+            chainId: "arbitrum",
+            priceUsd: "1542.36",
+            priceChange: { h24: -2.07 },
+            baseToken: { symbol: "WETH", address: ARB_WETH },
+            quoteToken: { symbol: "USD₮0", address: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9" }
+          })
+        ]);
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const first = await getNativeQuoteUsd(arbitrum, fetchMock as unknown as typeof fetch);
+    expect(first.change24h).toBe(-2.07);
+    const weth = await getTokenQuoteUsd(
+      arbitrum,
+      "WETH",
+      ARB_WETH,
+      false,
+      mockClient(),
+      fetchMock as unknown as typeof fetch
+    );
+    expect(weth).toEqual({ priceUsd: 1542.36, change24h: -2.07 });
+  });
+
+  it("a real 0% own change is kept, not treated as missing", async () => {
+    const { getNativeQuoteUsd } = await import("./pricing");
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).includes("/tokens/v1/ethereum/")) {
+        return jsonRes([
+          usdPair({
+            chainId: "ethereum",
+            priceUsd: "1541.15",
+            priceChange: { h24: 0 },
+            baseToken: { symbol: "WETH", address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" },
+            quoteToken: { symbol: "USDC", address: MAINNET_USDC }
+          })
+        ]);
+      }
+      return jsonRes({ pairs: [] });
+    });
+    await getNativeQuoteUsd(mainnet, fetchMock as unknown as typeof fetch);
+    const again = await getNativeQuoteUsd(mainnet, fetchMock as unknown as typeof fetch);
+    expect(again.change24h).toBe(0);
+  });
+});
+
+describe("30 Dec Holdings 24h: rows after a second load", () => {
+  it("Holdings rows after a second portfolio load keep ETH and HYPE changes", async () => {
+    const portfolio = await import("./portfolio");
+    const ARB_USDC = "0xaf88d065e77c8cC2239327C5EDb3A432268e5831";
+    const fetchMock = vi.fn(async (url: string) => {
+      const u = String(url);
+      if (u.includes("/tokens/v1/ethereum/0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2")) {
+        return jsonRes([
+          usdPair({
+            chainId: "ethereum",
+            priceUsd: "1541.15",
+            priceChange: { h24: -2.07 },
+            baseToken: { symbol: "WETH", address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2" },
+            quoteToken: { symbol: "USDC", address: MAINNET_USDC }
+          })
+        ]);
+      }
+      if (u.includes("/tokens/v1/arbitrum/0x82aF49447D8a07e3bd95BD0d56f35241523fBab1")) {
+        return jsonRes([
+          usdPair({
+            chainId: "arbitrum",
+            priceUsd: "1542.36",
+            priceChange: { h24: -2.07 },
+            baseToken: { symbol: "WETH", address: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1" },
+            quoteToken: { symbol: "USD₮0", address: "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9" }
+          })
+        ]);
+      }
+      if (u.includes("/tokens/v1/hyperevm/")) {
+        return jsonRes([
+          {
+            chainId: "hyperevm",
+            pairAddress: "0xpstr",
+            priceUsd: "0.003743",
+            priceNative: "0.00005737",
+            liquidity: { usd: 471254.34 },
+            priceChange: { h24: 7.57 },
+            baseToken: { symbol: "PSTR", address: "0xb9cd945141F7D99Fd562a6222AcCDe5043350AD4" },
+            quoteToken: { symbol: "WHYPE", address: "0x5555555555555555555555555555555555555555" }
+          }
+        ]);
+      }
+      if (u.includes("/tokens/v1/arbitrum/" + ARB_USDC)) {
+        return jsonRes([
+          {
+            chainId: "arbitrum",
+            pairAddress: "0xusdcweth",
+            priceUsd: "1.00074",
+            priceNative: "0.0006488",
+            liquidity: { usd: 19143501.73 },
+            priceChange: { h24: -0.03 },
+            baseToken: { symbol: "USDC", address: ARB_USDC },
+            quoteToken: { symbol: "WETH", address: "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1" }
+          }
+        ]);
+      }
+      return jsonRes({ pairs: [] });
+    });
+    const client = {
+      getBalance: async () => 10n ** 18n,
+      readContract: async (args: any) => {
+        if (args.functionName === "balanceOf") {
+          return String(args.address).toLowerCase() === ARB_USDC.toLowerCase() ? 1000n * 10n ** 6n : 0n;
+        }
+        if (args.functionName === "getPool") return "0xpool";
+        if (args.functionName === "token0") return ARB_USDC;
+        if (args.functionName === "decimals") return 6;
+        if (args.functionName === "slot0") return [2n ** 96n, 0, 0, 0, 0, 0, 0, 0];
+        if (args.functionName === "getPair") return "0x0000000000000000000000000000000000000000";
+        throw new Error("unexpected " + args.functionName);
+      }
+    } as unknown as PublicClient;
+    const deps = {
+      getClient: (chain: { id: number }) => {
+        if ([1, 42161, 999].includes(chain.id)) return client;
+        throw new Error("no rpc");
+      },
+      fetchImpl: fetchMock as unknown as typeof fetch
+    };
+    const user = "0x1111111111111111111111111111111111111111" as const;
+    const pick = (rows: { symbol: string; chainId: number; change24h: number | null }[]) =>
+      rows
+        .map((r) => r.symbol + "@" + r.chainId + ":" + String(r.change24h))
+        .sort();
+    const first = await portfolio.fetchPortfolioHoldingsReport(user, {}, undefined, deps);
+    const second = await portfolio.fetchPortfolioHoldingsReport(user, {}, undefined, deps);
+    const eth = first.holdings.find((h) => h.symbol === "ETH" && h.chainId === 1);
+    expect(eth?.change24h).toBe(-2.07);
+    const hype = first.holdings.find((h) => h.chainId === 999 && h.type === "native");
+    expect(hype?.change24h ?? null).toBeNull();
+    expect(pick(second.holdings)).toEqual(pick(first.holdings));
+    const eth2 = second.holdings.find((h) => h.symbol === "ETH" && h.chainId === 1);
+    expect(eth2?.change24h).toBe(-2.07);
+    const arbEth1 = first.holdings.find((h) => h.symbol === "ETH" && h.chainId === 42161);
+    const arbEth2 = second.holdings.find((h) => h.symbol === "ETH" && h.chainId === 42161);
+    expect(arbEth1?.change24h).toBe(-2.07);
+    expect(arbEth2?.change24h).toBe(-2.07);
+    const usdc = second.holdings.find(
+      (h) => h.symbol === "USDC" && h.chainId === 42161
+    );
+    expect(usdc?.valueUsd).not.toBeNull();
+    expect(usdc?.change24h).toBe(-0.03);
+    // HYPE never carries PSTR's +7.57.
+    for (const h of second.holdings) expect(h.change24h).not.toBe(7.57);
+  });
+});
