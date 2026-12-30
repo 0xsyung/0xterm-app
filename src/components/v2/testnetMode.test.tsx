@@ -6,6 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { Chain } from "viem/chains";
+import { DEX_REGISTRY } from "@/components/terminal/constants";
 import type { PortfolioHolding } from "@/components/terminal/widgets/PortfolioWidget";
 import type { V2HoldingsFetcher } from "./holdingsGateway";
 import type { V2HistoryFetcher } from "./historyGateway";
@@ -171,6 +172,10 @@ describe("V2 Testnet network helpers", () => {
     expect(txExplorerUrl(998, "0xabc")).toBe(
       "https://testnet.purrsec.com/tx/0xabc"
     );
+
+    const sepoliaV2 = DEX_REGISTRY[11155111]?.find((d) => d.type === "V2");
+    expect(sepoliaV2?.router).toBe("0xeE567Fe1712Faf6149d80dA1E6934E354124CfE3");
+    expect(sepoliaV2?.factory).toBe("0xF62c03E08ada871A0bEb309762E260a7a6a880E6");
   });
 
   it("filters holdings and Hyperliquid explorer links for testnet mode", () => {
